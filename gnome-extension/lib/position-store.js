@@ -1,9 +1,77 @@
+import {clampPosition, findMonitorForPet, getWorkArea} from './monitor-geometry.js';
+
 function clamp(value, minimum, maximum) {
     return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
 }
 
 export function getMonitorGeometryKey(monitor) {
     return [monitor.x, monitor.y, monitor.width, monitor.height].join(',');
+}
+
+// Shell replaces its monitor objects before emitting monitors-changed.
+export function snapshotMonitors(monitors) {
+    return monitors.map(({index, x, y, width, height, geometry_scale}) =>
+        ({index, x, y, width, height, geometry_scale}));
+}
+
+function overlapArea(a, b) {
+    return Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
+        Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+}
+
+function matchMonitors(previous, current) {
+    const matches = new Map();
+    const remaining = new Set(current);
+    const match = (old, next) => {
+        matches.set(old, next);
+        remaining.delete(next);
+    };
+
+    // Geometry survives index reordering. Match it before considering moves
+    // or scale changes so one removed monitor cannot claim a surviving one.
+    for (const old of previous) {
+        const exact = [...remaining].find(next => getMonitorGeometryKey(next) === getMonitorGeometryKey(old));
+        if (exact)
+            match(old, exact);
+    }
+    for (const old of previous.filter(item => !matches.has(item))) {
+        const sameSize = [...remaining].filter(next => next.width === old.width && next.height === old.height);
+        const oldWithSize = previous.filter(item => !matches.has(item) &&
+            item.width === old.width && item.height === old.height);
+        if (sameSize.length === 1 && oldWithSize.length === 1)
+            match(old, sameSize[0]);
+    }
+    for (const old of previous.filter(item => !matches.has(item))) {
+        const sameIndex = [...remaining].find(next => next.index === old.index && overlapArea(old, next) > 0);
+        if (sameIndex)
+            match(old, sameIndex);
+    }
+    return matches;
+}
+
+// Preserve the live position on a surviving monitor, even during a walk.
+// Coordinates and work areas from Shell are already in logical pixels.
+export function reconcileMonitorPosition(position, size, previous, monitors, getWorkAreaForMonitor = null) {
+    if (!monitors.length)
+        return null;
+    const areas = monitors.map(monitor => getWorkArea(monitor,
+        getWorkAreaForMonitor?.(monitor.index) ?? null, 0));
+    const fitting = monitors.filter((_monitor, index) => areas[index].width >= size.width &&
+        areas[index].height >= size.height);
+    if (!fitting.length)
+        return null;
+
+    const old = previous.length ? findMonitorForPet(position, size, previous) : null;
+    const matched = old ? matchMonitors(previous, monitors).get(old) : null;
+    const candidate = matched
+        ? {x: position.x + matched.x - old.x, y: position.y + matched.y - old.y}
+        : position;
+    // Preserve a position spanning a shared edge if it remains fully covered.
+    if (isPositionCoveredByMonitors(candidate, size, areas))
+        return {position: candidate, matched: Boolean(matched)};
+
+    const target = fitting.includes(matched) ? matched : findMonitorForPet(candidate, size, fitting);
+    return {position: clampPosition(candidate, size, areas[monitors.indexOf(target)]), matched: Boolean(matched)};
 }
 
 function findSavedMonitor(savedPosition, monitors, primaryMonitor) {
@@ -63,6 +131,28 @@ export function isPositionCoveredByMonitors(position, size, monitors) {
             return false;
     }
     return true;
+}
+
+// Preserve a band across a shared edge. At a gap or outer edge, keep only
+// its largest visible part so no reactive target extends off the displays.
+export function clipRectangleToMonitors(rect, monitors) {
+    if (monitors.some(monitor => rect.x >= monitor.x && rect.y >= monitor.y &&
+        rect.x + rect.width <= monitor.x + monitor.width &&
+        rect.y + rect.height <= monitor.y + monitor.height))
+        return rect;
+    if (isPositionCoveredByMonitors(rect, rect, monitors))
+        return rect;
+
+    let largest = null;
+    for (const monitor of monitors) {
+        const x = Math.max(rect.x, monitor.x);
+        const y = Math.max(rect.y, monitor.y);
+        const width = Math.min(rect.x + rect.width, monitor.x + monitor.width) - x;
+        const height = Math.min(rect.y + rect.height, monitor.y + monitor.height) - y;
+        if (width > 0 && height > 0 && (!largest || width * height > largest.width * largest.height))
+            largest = {x, y, width, height};
+    }
+    return largest;
 }
 
 export function getPositionPersistence(position, size, monitors) {

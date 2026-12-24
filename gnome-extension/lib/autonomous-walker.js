@@ -10,14 +10,13 @@ function canWalkInArea(area, size, horizontal) {
         (horizontal ? area.width > size.width : area.height > size.height);
 }
 
-function hasUsableSharedSpan(currentArea, nextArea, position, size, horizontal) {
+function getUsableSharedSpan(currentArea, nextArea, size, horizontal) {
     const start = horizontal ? Math.max(currentArea.y, nextArea.y) : Math.max(currentArea.x, nextArea.x);
     const end = horizontal
         ? Math.min(currentArea.bottom, nextArea.bottom)
         : Math.min(currentArea.right, nextArea.right);
     const extent = horizontal ? size.height : size.width;
-    const coordinate = horizontal ? position.y : position.x;
-    return end - start >= extent && coordinate >= start && coordinate <= end - extent;
+    return end - start >= extent ? {min: start, max: end - extent} : null;
 }
 
 function hasOpenSeam(current, currentArea, next, nextArea, direction) {
@@ -212,16 +211,36 @@ export class AutonomousWalker {
             : Math.max(workArea.y, workArea.y + workArea.height - size.height);
         const next = (horizontal ? position.x : position.y) + sign * this._speed * STEP_MS / 1000;
         if (next < min || next > max) {
-            const adjacent = this._roamAll
-                ? findAdjacentMonitors(this._monitor, this._direction, monitors).find(candidate => {
+            const candidates = this._roamAll
+                ? findAdjacentMonitors(this._monitor, this._direction, monitors).flatMap(candidate => {
                     const candidateArea = getWorkArea(candidate,
                         this._getWorkAreaForMonitor?.(candidate.index) ?? null, WORK_AREA_INSET);
-                    return canWalkInArea(candidateArea, size, horizontal) &&
-                        hasUsableSharedSpan(workArea, candidateArea, position, size, horizontal) &&
+                    const span = getUsableSharedSpan(workArea, candidateArea, size, horizontal);
+                    return canWalkInArea(candidateArea, size, horizontal) && span &&
                         hasOpenSeam(this._monitor, workArea, candidate, candidateArea, this._direction) &&
-                        (this._canEnterMonitor?.(candidate) ?? true);
-                }) ?? null
-                : null;
+                        (this._canEnterMonitor?.(candidate) ?? true) ? [{monitor: candidate, span}] : [];
+                }) : [];
+            const coordinate = horizontal ? position.y : position.x;
+            const adjacent = candidates.find(({span}) => coordinate >= span.min && coordinate <= span.max)?.monitor;
+            if (!adjacent && candidates.length && !this._crossingMonitorSeam) {
+                // Offset displays may share only part of an edge. Approach the
+                // nearest usable part at walking speed before crossing it.
+                const targets = candidates.map(({span}) => Math.min(Math.max(coordinate, span.min), span.max));
+                const aligned = targets.reduce((best, target) =>
+                    Math.abs(target - coordinate) < Math.abs(best - coordinate) ? target : best);
+                const edge = sign < 0 ? min : max;
+                const dx = (horizontal ? edge : aligned) - position.x;
+                const dy = (horizontal ? aligned : edge) - position.y;
+                const distance = Math.hypot(dx, dy);
+                if (distance > 0) {
+                    const scale = Math.min(1, this._speed * STEP_MS / 1000 / distance);
+                    this._setPosition(position.x + dx * scale, position.y + dy * scale);
+                    if (this._destroyed || generation !== this._generation)
+                        return GLib.SOURCE_REMOVE;
+                    this._sourceId = this._schedule(() => this._step(generation), STEP_MS);
+                    return GLib.SOURCE_REMOVE;
+                }
+            }
             if (adjacent) {
                 this._crossingMonitorSeam = true;
                 const nextX = horizontal ? next : position.x;
