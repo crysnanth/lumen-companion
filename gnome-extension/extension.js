@@ -87,6 +87,8 @@ export default class LumenPetExtension extends Extension {
             onStopped: () => {
                 if (this._pet?.actor)
                     this._persistPosition(...this._pet.actor.get_position());
+                if (!this._shuttingDown && this._currentBehavior?.id === 'walk')
+                    this._behavior?.cancelCurrent();
             },
         });
         this._dialogue = new DialogueController({now: () => GLib.get_monotonic_time() / 1000});
@@ -404,11 +406,15 @@ export default class LumenPetExtension extends Extension {
         }
         if (action.id === 'walk') {
             this._pet.setWalkSpeed(this._settings.get_int('walk-speed'));
-            this._walker.start({
+            const started = this._walker.start({
                 durationMs: action.durationMs,
                 speed: this._settings.get_int('walk-speed'),
                 roamAll: this._settings.get_boolean('roam-all-monitors'),
             });
+            if (!started) {
+                this._behavior?.cancelCurrent();
+                return;
+            }
             this._pet.setAutonomousAction({...action,
                 animation: this._walker.direction === 'left' ? 'walk-left' : 'walk-right'});
             return;

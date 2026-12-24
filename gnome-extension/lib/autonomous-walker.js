@@ -3,6 +3,12 @@ import {clampPosition, findAdjacentMonitors, findMonitorForPet, getWorkArea} fro
 
 const STEP_MS = 60;
 const DEFAULT_SPEED = 115;
+const WORK_AREA_INSET = 12;
+
+function canWalkInArea(area, size, horizontal) {
+    return area.width >= size.width && area.height >= size.height &&
+        (horizontal ? area.width > size.width : area.height > size.height);
+}
 
 function hasUsableSharedSpan(currentArea, nextArea, position, size, horizontal) {
     const start = horizontal ? Math.max(currentArea.y, nextArea.y) : Math.max(currentArea.x, nextArea.x);
@@ -12,6 +18,27 @@ function hasUsableSharedSpan(currentArea, nextArea, position, size, horizontal) 
     const extent = horizontal ? size.height : size.width;
     const coordinate = horizontal ? position.y : position.x;
     return end - start >= extent && coordinate >= start && coordinate <= end - extent;
+}
+
+function hasOpenSeam(current, currentArea, next, nextArea, direction) {
+    // The inset is a visual margin. A larger gap indicates a reserved edge
+    // such as a dock, which the sprite must not cross.
+    switch (direction) {
+    case 'right':
+        return currentArea.right >= current.x + current.width - WORK_AREA_INSET &&
+            nextArea.x <= next.x + WORK_AREA_INSET;
+    case 'left':
+        return currentArea.x <= current.x + WORK_AREA_INSET &&
+            nextArea.right >= next.x + next.width - WORK_AREA_INSET;
+    case 'down':
+        return currentArea.bottom >= current.y + current.height - WORK_AREA_INSET &&
+            nextArea.y <= next.y + WORK_AREA_INSET;
+    case 'up':
+        return currentArea.y <= current.y + WORK_AREA_INSET &&
+            nextArea.bottom >= next.y + next.height - WORK_AREA_INSET;
+    default:
+        return false;
+    }
 }
 
 /** Moves only while active; no timer is kept while paused or at rest. */
@@ -40,6 +67,7 @@ export class AutonomousWalker {
         this._speed = DEFAULT_SPEED;
         this._roamAll = true;
         this._monitor = null;
+        this._crossingMonitorSeam = false;
         this._destroyed = false;
         this._generation = 0;
     }
@@ -53,25 +81,21 @@ export class AutonomousWalker {
         const generation = ++this._generation;
         this._speed = speed;
         this._roamAll = roamAll;
+        this._crossingMonitorSeam = false;
         this._monitor = findMonitorForPet(this._getPosition(), this._getSize(), monitors);
+        const area = getWorkArea(this._monitor,
+            this._getWorkAreaForMonitor?.(this._monitor.index) ?? null, WORK_AREA_INSET);
+        const size = this._getSize();
         const available = roamAll
             ? ['left', 'right', 'up', 'down'].filter(side =>
                 findAdjacentMonitors(this._monitor, side, monitors).length > 0)
             : [];
         const choices = available.length ? available : ['left', 'right'];
         this._direction = direction ?? choices[Math.floor(this._random() * choices.length)];
-        // A manually placed pose can have transparent margins outside the
-        // screen. Walking uses the stable bounds, so constrain the axis
-        // perpendicular to travel before the first step. The travel axis may
-        // already span a monitor seam and must remain continuous.
-        const area = getWorkArea(this._monitor,
-            this._getWorkAreaForMonitor?.(this._monitor.index) ?? null, 12);
-        const position = this._getPosition();
-        const bounded = clampPosition(position, this._getSize(), area);
         const horizontal = this._direction === 'left' || this._direction === 'right';
-        const start = horizontal ? {x: position.x, y: bounded.y} : {x: bounded.x, y: position.y};
-        if (start.x !== position.x || start.y !== position.y)
-            this._setPosition(start.x, start.y);
+        if (!canWalkInArea(area, size, horizontal))
+            return false;
+        // Let the first step gradually recover any out-of-bounds placement.
         if (this._destroyed || generation !== this._generation)
             return false;
         this._onDirectionChanged?.(this._direction);
@@ -125,14 +149,62 @@ export class AutonomousWalker {
             this._onStopped?.();
             return GLib.SOURCE_REMOVE;
         }
-        if (!monitors.includes(this._monitor))
+        const monitorChanged = !monitors.includes(this._monitor);
+        if (monitorChanged) {
             this._monitor = findMonitorForPet(this._getPosition(), this._getSize(), monitors);
+            this._crossingMonitorSeam = false;
+        }
 
         const workArea = getWorkArea(this._monitor,
-            this._getWorkAreaForMonitor?.(this._monitor.index) ?? null, 12);
+            this._getWorkAreaForMonitor?.(this._monitor.index) ?? null, WORK_AREA_INSET);
         const size = this._getSize();
-        const position = this._getPosition();
+        let position = this._getPosition();
         const horizontal = this._direction === 'left' || this._direction === 'right';
+        if (!canWalkInArea(workArea, size, horizontal)) {
+            this._sourceId = 0;
+            this._generation++;
+            this._deadline = 0;
+            this._onStopped?.();
+            return GLib.SOURCE_REMOVE;
+        }
+
+        // A disconnected monitor can leave the sprite entirely off screen.
+        // Restore it immediately before continuing on the remaining display.
+        if (monitorChanged) {
+            const restored = clampPosition(position, size, workArea);
+            this._setPosition(restored.x, restored.y);
+            if (this._destroyed || generation !== this._generation)
+                return GLib.SOURCE_REMOVE;
+            position = restored;
+        }
+
+        // A manual placement or a changed panel/dock can leave the sprite
+        // outside the new work area. Return at walking speed, without jumping.
+        // When traversing monitors, preserve the travel axis across the seam.
+        const bounded = clampPosition(position, size, workArea);
+        const target = !this._crossingMonitorSeam ? bounded : horizontal
+            ? {x: position.x, y: bounded.y}
+            : {x: bounded.x, y: position.y};
+        const dx = target.x - position.x;
+        const dy = target.y - position.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance > 0) {
+            if (horizontal && dx !== 0) {
+                const direction = dx < 0 ? 'left' : 'right';
+                if (direction !== this._direction) {
+                    this._direction = direction;
+                    this._onDirectionChanged?.(direction);
+                }
+            }
+            if (this._destroyed || generation !== this._generation)
+                return GLib.SOURCE_REMOVE;
+            const scale = Math.min(1, this._speed * STEP_MS / 1000 / distance);
+            this._setPosition(position.x + dx * scale, position.y + dy * scale);
+            if (this._destroyed || generation !== this._generation)
+                return GLib.SOURCE_REMOVE;
+            this._sourceId = this._schedule(() => this._step(generation), STEP_MS);
+            return GLib.SOURCE_REMOVE;
+        }
         const sign = ['left', 'up'].includes(this._direction) ? -1 : 1;
         const min = horizontal ? workArea.x : workArea.y;
         const max = horizontal
@@ -143,15 +215,18 @@ export class AutonomousWalker {
             const adjacent = this._roamAll
                 ? findAdjacentMonitors(this._monitor, this._direction, monitors).find(candidate => {
                     const candidateArea = getWorkArea(candidate,
-                        this._getWorkAreaForMonitor?.(candidate.index) ?? null, 12);
-                    return hasUsableSharedSpan(workArea, candidateArea, position, size, horizontal) &&
+                        this._getWorkAreaForMonitor?.(candidate.index) ?? null, WORK_AREA_INSET);
+                    return canWalkInArea(candidateArea, size, horizontal) &&
+                        hasUsableSharedSpan(workArea, candidateArea, position, size, horizontal) &&
+                        hasOpenSeam(this._monitor, workArea, candidate, candidateArea, this._direction) &&
                         (this._canEnterMonitor?.(candidate) ?? true);
                 }) ?? null
                 : null;
             const nextArea = adjacent
-                ? getWorkArea(adjacent, this._getWorkAreaForMonitor?.(adjacent.index) ?? null, 12)
+                ? getWorkArea(adjacent, this._getWorkAreaForMonitor?.(adjacent.index) ?? null, WORK_AREA_INSET)
                 : null;
             if (adjacent) {
+                this._crossingMonitorSeam = true;
                 const nextX = horizontal ? next : position.x;
                 const nextY = horizontal ? position.y : next;
                 this._setPosition(nextX, nextY);
@@ -162,10 +237,18 @@ export class AutonomousWalker {
                     (this._direction === 'down' && nextY >= adjacent.y) ||
                     (this._direction === 'up' && nextY + size.height <= adjacent.y + adjacent.height)) {
                     this._monitor = adjacent;
+                    this._crossingMonitorSeam = false;
                     const clamped = clampPosition({x: nextX, y: nextY}, size, nextArea);
                     this._setPosition(clamped.x, clamped.y);
                 }
             } else {
+                if (this._crossingMonitorSeam) {
+                    // A previously open seam may have become reserved while
+                    // crossing. Return gradually to the current work area.
+                    this._crossingMonitorSeam = false;
+                    this._sourceId = this._schedule(() => this._step(generation), STEP_MS);
+                    return GLib.SOURCE_REMOVE;
+                }
                 this._direction = this._direction === 'left' ? 'right' :
                     this._direction === 'right' ? 'left' :
                         this._direction === 'up' ? 'down' : 'up';
