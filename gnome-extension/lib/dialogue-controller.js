@@ -3,7 +3,6 @@ const DIALOGUES = new Map([['pause', Object.freeze({
     title: 'Oi! Quer fazer uma pausa?',
     message: 'Escolha uma reação local. Nenhuma resposta é enviada a agentes.',
     cooldownMs: 45000,
-    timeoutMs: 20000,
     choices: Object.freeze([
         Object.freeze({id: 'walk', label: 'Dar uma volta', behavior: 'walk', reply: 'Vamos explorar um pouco.'}),
         Object.freeze({id: 'pet', label: 'Fazer carinho', behavior: 'pet', reply: 'Isso foi bom!'}),
@@ -33,10 +32,12 @@ export class DialogueController {
         const dialogueCooldown = this._dialogueCooldownMs[dialogueId] ?? dialogue.cooldownMs;
         if (now - (this._lastStartedById.get(dialogueId) ?? -Infinity) < dialogueCooldown)
             return null;
-        const timeoutMs = this._timeoutMs ?? dialogue.timeoutMs;
+        // A local question stays open until a choice or an explicit dismissal.
+        // Tests and callers may still request a bounded dialogue explicitly.
+        const timeoutMs = this._timeoutMs ?? dialogue.timeoutMs ?? null;
         this._lastStarted = now;
         this._lastStartedById.set(dialogueId, now);
-        this._activeDialogue = {dialogue, expiresAt: now + timeoutMs};
+        this._activeDialogue = {dialogue, expiresAt: timeoutMs === null ? Infinity : now + timeoutMs};
         return {
             id: dialogue.id,
             title: dialogue.title,

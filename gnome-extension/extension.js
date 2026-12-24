@@ -200,8 +200,11 @@ export default class LumenPetExtension extends Extension {
                 const [x, y] = this._pet.actor.get_position();
                 this._persistPosition(x, y);
             }
+            this._pet.refreshBubbleLayout();
             this._updateFullscreenBehavior();
         });
+        this._workareasChangedId = global.display.connect('workareas-changed',
+            () => this._pet?.refreshBubbleLayout());
         this._fullscreenSignalId = global.display.connect('in-fullscreen-changed',
             () => this._updateFullscreenBehavior());
         this._petSizeChangedId = this._settings.connect('changed::pet-size', () => {
@@ -322,6 +325,10 @@ export default class LumenPetExtension extends Extension {
             global.display.disconnect(this._fullscreenSignalId);
             this._fullscreenSignalId = 0;
         }
+        if (this._workareasChangedId) {
+            global.display.disconnect(this._workareasChangedId);
+            this._workareasChangedId = 0;
+        }
 
         if (this._petSizeChangedId) {
             this._settings.disconnect(this._petSizeChangedId);
@@ -396,8 +403,7 @@ export default class LumenPetExtension extends Extension {
     _handlePetClick() {
         if (this._shuttingDown)
             return;
-        // Clear a previous monotonic GLib source before the wall-clock based
-        // DialogueController decides whether its scene has expired.
+        // A previous optional dialogue timeout must not affect a new choice.
         this._dialogueTimeout?.cancel();
         const snapshot = this._controller.getSnapshot();
         if (snapshot.tasks.length > 0) {
@@ -418,7 +424,8 @@ export default class LumenPetExtension extends Extension {
         }
         this._behavior.pause('dialogue');
         this._dialogueActive = true;
-        this._dialogueTimeout.start(dialogue.timeoutMs);
+        if (Number.isFinite(dialogue.timeoutMs) && dialogue.timeoutMs > 0)
+            this._dialogueTimeout.start(dialogue.timeoutMs);
         const actions = dialogue.choices.map(choice => ({label: choice.label, onClick: () => {
             const selected = this._dialogue.choose(choice.id);
             if (!selected)
@@ -428,7 +435,11 @@ export default class LumenPetExtension extends Extension {
             if (selected.behavior)
                 this._behavior.requestAction(selected.behavior);
         }}));
-        this._pet.showMessage(dialogue.title, dialogue.message, true, actions);
+        this._pet.showMessage(dialogue.title, dialogue.message, true, actions, '', {
+            kind: 'question',
+            dismissible: true,
+            onDismiss: () => this._finishDialogue(false),
+        });
     }
 
     _finishDialogue(hideBubble = true) {

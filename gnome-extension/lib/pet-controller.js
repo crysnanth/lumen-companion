@@ -148,7 +148,9 @@ export class PetController {
             let metadata = '';
             if (sessionId)
                 metadata = attentionNeeded ? `Sessão ${sessionId} · responda no app original.` : `Sessão ${sessionId}`;
-            view.showMessage(title, result.message, result.persistent, [], metadata);
+            const kind = result.state === 'approval_required' ? 'alert' :
+                result.state === 'input_required' ? 'question' : result.state === 'failed' ? 'error' : 'casual';
+            view.showMessage(title, result.message, result.persistent, [], metadata, {kind});
         } else {
             view.hideMessage();
         }

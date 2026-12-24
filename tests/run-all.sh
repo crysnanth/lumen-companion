@@ -20,6 +20,7 @@ test_files=(
     tests/autonomous-walker.test.js
     tests/behavior-animation.test.js
     tests/behavior-controller.test.js
+    tests/bubble-message.test.js
     tests/bubble-position.test.js
     tests/claude-hook-mapper.test.js
     tests/codex-hook-mapper.test.js

@@ -11,7 +11,7 @@ const dialogue = new DialogueController({now: () => now, cooldownMs: 10000,
 const scene = dialogue.start({walkingAllowed: false});
 assert(scene?.choices.length === 2 && !scene.choices.some(choice => choice.id === 'walk'),
     'walking is not offered when roaming is disabled');
-assert(scene.timeoutMs === 20000, 'local dialogues expose a bounded response timeout');
+assert(scene.timeoutMs === null, 'local questions remain until a choice or explicit dismissal');
 assert(dialogue.choose('invalid') === null, 'unknown local choices have no effect');
 const choice = dialogue.choose('pet');
 assert(choice?.behavior === 'pet' && choice.reply.length > 0,
