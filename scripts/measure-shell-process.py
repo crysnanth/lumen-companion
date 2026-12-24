@@ -30,7 +30,13 @@ def read_kib(text, key):
 
 
 def read_process(proc_dir, include_pss=False):
-    stat = parse_stat((proc_dir / "stat").read_text())
+    # Bracket the stat read so CPU ticks and their timestamp describe the same
+    # instant, even when reading smaps_rollup later takes a long time.
+    before = time.monotonic()
+    stat_text = (proc_dir / "stat").read_text()
+    after = time.monotonic()
+    stat = parse_stat(stat_text)
+    stat["sample_time"] = (before + after) / 2
     stat["rss_kib"] = read_kib((proc_dir / "status").read_text(), "VmRSS")
     stat["pss_kib"] = None
     if include_pss:
@@ -54,14 +60,14 @@ def collect(pid, seconds, interval, label, proc_root=Path("/proc")):
     clock_ticks = os.sysconf("SC_CLK_TCK")
     proc_dir = proc_root / str(pid)
     first = read_process(proc_dir, include_pss=True)
-    start = time.monotonic()
+    start = first["sample_time"]
     samples = [{"elapsed_s": 0.0, "cpu_ticks": first["cpu_ticks"], "rss_kib": first["rss_kib"]}]
     next_sample = min(interval, seconds)
     last = first
     while True:
         time.sleep(max(0, start + next_sample - time.monotonic()))
-        elapsed = time.monotonic() - start
         last = read_process(proc_dir, include_pss=next_sample >= seconds)
+        elapsed = last["sample_time"] - start
         if last["start_ticks"] != first["start_ticks"]:
             raise ValueError("PID was reused during measurement")
         samples.append({"elapsed_s": round(elapsed, 4), "cpu_ticks": last["cpu_ticks"], "rss_kib": last["rss_kib"]})

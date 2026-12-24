@@ -23,6 +23,8 @@ python3 scripts/measure-shell-process.py --pid "$SHELL_PID" \
 
 Registre o estado desabilitado, repouso, caminhada, balão aberto e múltiplas tarefas de agentes no mesmo Shell. Use as mesmas durações e condições em revisões comparadas. Repita e intercale o estado desabilitado se possível. O JSON preserva as amostras de RSS e de ticks de CPU, o tempo monotônico decorrido, a identificação de início do processo e a PSS nas extremidades quando disponível. O percentual de CPU é relativo a um núcleo. O coletor não altera o Shell nem cria processos residentes.
 
+Cada leitura de `stat` recebe o ponto médio entre duas consultas ao relógio monotônico. A primeira leitura de PSS ocorre depois do primeiro `stat` e seu tempo entra na janela de CPU. A última leitura de PSS ocorre depois do último `stat` e fica fora da janela. A resolução dos ticks é dada por `SC_CLK_TCK`, normalmente 100 por segundo. A leitura de `stat` ainda tem uma pequena incerteza temporal.
+
 O RSS inclui páginas compartilhadas e pode oscilar com coleta de lixo. A PSS distribui páginas compartilhadas entre processos e pode estar indisponível por permissões. Ambas incluem o Shell inteiro, não somente o Lúmen. A CPU também inclui a atividade do compositor e de outras extensões. Diferenças entre amostras não estabelecem custo incremental preciso. A memória de GPU não é medida. A [linha de base da Fase 9](2026-10-23-fase-9-desempenho.md) usou outro ambiente e períodos curtos, com RSS de aproximadamente 225–233 MiB e PSS de 127–135 MiB. Esses valores históricos não são diretamente comparáveis aos da sessão atual.
 
 ## Contraste e teclado
@@ -32,6 +34,8 @@ O teste `tests/test_bubble_contrast.py` lê as cores fixas do código e calcula 
 Esse cálculo verifica as cores declaradas e as hipóteses de composição. O foco sobre o desktop depende do conteúdo atrás do ator. A navegação por teclado e o foco visível foram observados no Shell. Leitores de tela, fontes e saídas físicas ainda precisam de avaliação própria.
 
 ## Medições no GNOME
+
+As coletas abaixo usaram a versão anterior do coletor, que omitia a latência da primeira leitura de PSS na duração de CPU. Os valores são indicativos e não permitem correção retroativa exata. Uma nova coleta com a janela corrigida está em andamento.
 
 O laboratório executou Debian 13.8, GNOME Shell 48.7 headless/Wayland, com monitores virtuais de 800 × 600 e 1024 × 768, sem aplicativos de usuário. Foram feitas duas repetições de 15 segundos por cenário, com intervalo de amostragem de dois segundos. A revisão `2875a4f` precede a issue #25 e `a2a66e8` contém a implementação dela. Cada revisão usou um processo novo do Shell, mantido entre os cenários e as duas repetições. O cenário de múltiplas tarefas começou com sete e terminou com treze sessões.
 
