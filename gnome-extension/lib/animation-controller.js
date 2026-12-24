@@ -5,10 +5,14 @@ export class AnimationController {
     constructor(onFrame, manifest = ANIMATION_MANIFEST, {
         schedule = (delay, callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, callback),
         cancel = id => GLib.Source.remove(id),
+        now = () => GLib.get_monotonic_time() / 1000,
+        onComplete = null,
     } = {}) {
         this._onFrame = onFrame;
         this._schedule = schedule;
         this._cancel = cancel;
+        this._now = now;
+        this._onComplete = onComplete;
         this._destroyed = false;
         this._generation = 0;
         const ids = new Set();
@@ -29,6 +33,7 @@ export class AnimationController {
         this._resumeState = 'idle';
         this._animationsEnabled = true;
         this._walkSpeed = 115;
+        this._timedAction = null;
     }
 
     setWalkSpeed(speed) {
@@ -62,12 +67,24 @@ export class AnimationController {
             return;
 
         this._removeSource();
-        this._step = 0;
+        this._step = this._timedAction && enabled
+            ? this._getTimedFrame(this._animations.get(this._state)).step : 0;
         this._publishFrame();
         this._scheduleNextFrame();
     }
 
-    setState(state, resumeState = 'idle') {
+    // An autonomous action owns the end of its presentation. A non-looping
+    // sequence is fitted to that action's duration and holds its final frame
+    // until the behavior controller ends or interrupts it.
+    setAutonomousAction(action, agentState = 'idle') {
+        if (!action) {
+            this.setState(agentState);
+            return;
+        }
+        this.setState(action.animation, agentState, {durationMs: action.durationMs});
+    }
+
+    setState(state, resumeState = 'idle', {durationMs = null} = {}) {
         if (this._destroyed)
             return;
         const fallback = this._animations.has('idle') ? 'idle' : this._animations.keys().next().value;
@@ -77,12 +94,15 @@ export class AnimationController {
             return;
 
         this._resumeState = resumeState;
-        if (this._state === state)
+        const duration = !this._animations.get(state).loop && Number.isFinite(durationMs) && durationMs > 0
+            ? durationMs : null;
+        if (this._state === state && (this._timedAction?.durationMs ?? null) === duration)
             return;
 
         this._removeSource();
         this._state = state;
         this._step = 0;
+        this._timedAction = duration ? {durationMs: duration, startedAt: this._now()} : null;
         this._publishFrame();
         this._scheduleNextFrame();
     }
@@ -93,17 +113,56 @@ export class AnimationController {
         this._destroyed = true;
         this._removeSource();
         this._onFrame = null;
+        this._onComplete = null;
         this._state = null;
+        this._timedAction = null;
     }
 
     _publishFrame() {
         this._onFrame?.(this._state, this._step);
     }
 
+    _getTimedFrame(animation) {
+        const {durationMs, startedAt} = this._timedAction;
+        const elapsed = Math.max(0, this._now() - startedAt);
+        const total = animation.delays.reduce((sum, delay) => sum + delay, 0);
+        let cumulative = 0;
+        for (let step = 0; step < animation.delays.length; step++) {
+            cumulative += animation.delays[step];
+            const end = durationMs * cumulative / total;
+            if (elapsed < end || step === animation.delays.length - 1)
+                return {step, remaining: Math.max(1, Math.ceil(end - elapsed))};
+        }
+        return {step: animation.delays.length - 1, remaining: 1};
+    }
+
     _scheduleNextFrame() {
         if (this._destroyed || this._sourceId || !this._state)
             return;
         const animation = this._animations.get(this._state);
+        if (this._timedAction) {
+            const generation = this._generation;
+            if (!this._animationsEnabled)
+                return;
+            const frame = this._getTimedFrame(animation);
+            if (frame.step !== this._step) {
+                this._step = frame.step;
+                this._publishFrame();
+                if (this._destroyed || generation !== this._generation || !this._timedAction || this._sourceId)
+                    return;
+            }
+            if (this._step === animation.files.length - 1)
+                return;
+            this._sourceId = this._schedule(frame.remaining, () => {
+                if (this._destroyed || generation !== this._generation)
+                    return GLib.SOURCE_REMOVE;
+                this._sourceId = 0;
+                this._generation++;
+                this._scheduleNextFrame();
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
         if (animation.loop && (animation.files.length === 1 || !this._animationsEnabled))
             return;
         const finish = !animation.loop &&
@@ -118,8 +177,13 @@ export class AnimationController {
             if (this._destroyed || generation !== this._generation)
                 return GLib.SOURCE_REMOVE;
             this._sourceId = 0;
+            this._generation++;
             if (finish) {
-                this.setState(this._resumeState);
+                const finished = this._state;
+                const resume = this._resumeState;
+                this.setState(resume);
+                if (!this._destroyed && this._state === resume && finished !== resume)
+                    this._onComplete?.(finished);
             } else {
                 this._step = (this._step + 1) % animation.files.length;
                 this._publishFrame();

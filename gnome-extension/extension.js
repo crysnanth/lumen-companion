@@ -64,7 +64,7 @@ export default class LumenPetExtension extends Extension {
                 this._behavior?.setHovered(interaction === 'hover');
             else if (interaction === 'click')
                 this._handlePetClick();
-        }, () => this._shutdown());
+        }, () => this._shutdown(), state => this._controller?.handleAnimationCompleted(state));
         this._pet.setSize(this._getDisplaySize());
         this._pet.setAnimationsEnabled(this._animationsEnabled());
         this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));

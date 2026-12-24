@@ -18,6 +18,7 @@ test_files=(
     tests/agent-adapters.test.js
     tests/animation-controller.test.js
     tests/autonomous-walker.test.js
+    tests/behavior-animation.test.js
     tests/behavior-controller.test.js
     tests/bubble-position.test.js
     tests/claude-hook-mapper.test.js
@@ -28,6 +29,8 @@ test_files=(
     tests/dialogue-timeout.test.js
     tests/event-transport.test.js
     tests/hook-installer.test.js
+    tests/hover-recovery.test.js
+    tests/idle-scheduling.test.js
     tests/integration-preferences.test.js
     tests/integration-status.test.js
     tests/monitor-geometry.test.js
