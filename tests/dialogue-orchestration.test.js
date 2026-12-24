@@ -30,7 +30,8 @@ const behavior = new BehaviorController(() => {}, {
     now: () => clock.now,
     minIdleMs: 100,
     maxIdleMs: 100,
-    actions: [{id: 'pet', animation: 'patted', durationMs: 1800, weight: 1, cooldownMs: 20000}],
+    actions: [{id: 'pet', animation: 'patted', durationMs: 1800, weight: 1, cooldownMs: 20000},
+        {id: 'wave', animation: 'waving', durationMs: 3000, weight: 1, cooldownMs: 20000}],
 });
 const dialogueTimeout = new DialogueTimeout({
     schedule: (delay, callback) => clock.schedule(callback, delay),
@@ -56,6 +57,12 @@ behavior.resume('dialogue');
 assert(behavior.requestAction(selected.behavior), 'the selected action begins after dialogue resume');
 assert(clock.timers.size === 1, 'the orchestration owns only the selected action completion timer');
 
+behavior.cancelCurrent();
+behavior.pause('dialogue');
+assert(behavior.requestReaction('wave'), 'opening a dialogue can play a click reaction');
+behavior.cancelCurrent();
+behavior.resume('dialogue');
+assert(behavior.requestAction('pet'), 'a choice replaces an unfinished click reaction');
 behavior.cancelCurrent();
 behavior.pause('dialogue');
 behavior.pause('quick-menu');

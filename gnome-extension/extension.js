@@ -415,6 +415,10 @@ export default class LumenPetExtension extends Extension {
             const selected = this._dialogue.choose(choice.id);
             if (!selected)
                 return;
+            // A click reaction or a quick action may still be playing.
+            // The explicit dialogue choice takes precedence over it.
+            if (selected.behavior)
+                this._behavior.cancelCurrent();
             this._finishDialogue();
             if (selected.behavior === 'walk' && !this._walkingAllowed()) {
                 this._pet.showMessage('Lúmen', 'A caminhada está desativada.');
