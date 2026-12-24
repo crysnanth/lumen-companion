@@ -83,4 +83,34 @@ assert(controller.requestAction('pet'), 'a chosen dialogue action starts after a
 assert(clock.timers.size === 1, 'a manual action replaces the idle timer instead of orphaning it');
 controller.destroy();
 assert(clock.timers.size === 0, 'destroy removes the active action timer with no orphan remaining');
+
+const hoverClock = new FakeClock();
+const hoverActions = [];
+const hoverController = new BehaviorController(action => hoverActions.push(action?.id ?? null), {
+    schedule: hoverClock.schedule,
+    cancel: hoverClock.cancel,
+    now: () => hoverClock.now,
+    minIdleMs: 100,
+    maxIdleMs: 100,
+});
+hoverController.start();
+hoverController.setHovered(true);
+hoverClock.advance(5000);
+assert(hoverActions.join(',') === 'hover' && hoverClock.timers.size === 0,
+    'hover lasts while the pointer remains and does not schedule a fixed timeout');
+hoverController.setHovered(false);
+assert(hoverActions.join(',') === 'hover,' && hoverClock.timers.size === 1,
+    'leaving immediately ends hover and rearms idle behavior');
+hoverController.setHovered(true);
+hoverController.setAgentState('approval_required');
+hoverController.setHovered(false);
+assert(hoverActions.at(-1) === null && hoverClock.timers.size === 0,
+    'leaving cannot dismiss urgent agent state or rearm autonomy');
+hoverController.setAgentState('idle');
+hoverController.requestAction('sleep');
+hoverController.setHovered(true);
+hoverController.setHovered(false);
+assert(hoverActions.at(-1) === 'sleep', 'hover cannot cancel a deliberate action');
+hoverController.destroy();
+assert(hoverClock.timers.size === 0, 'hover lifecycle leaves no timers on destruction');
 print('PASS: autonomous action scheduling, priority interruption, cooldown, pause and cleanup');

@@ -114,3 +114,7 @@ Mantenha a interface em `gnome-extension/`, os adaptadores em `integrations/<age
 ## Ciclo de vida
 
 Cada conexão de sinal e timeout criado pela extensão precisa ser removido no desligamento. O controlador de animação agenda um quadro por vez e o controlador visual remove seu timeout de mensagem, remove atores e finaliza o arraste ao destruir a interface.
+
+## Validação das interações visuais
+
+O [relatório da issue #57](reports/2026-12-24-issue-57-ux.md) reúne o roteiro de tela cheia, arraste, bordas, persistência, hover e animações. Para regenerar os quadros derivados e as regiões de entrada, execute `./scripts/generate-ux-sprites.sh` na raiz e confira o diff dos arquivos gerados.

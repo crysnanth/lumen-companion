@@ -10,7 +10,9 @@ import {DialogueController} from './lib/dialogue-controller.js';
 import {DialogueTimeout} from './lib/dialogue-timeout.js';
 import {SoundController} from './lib/sound-controller.js';
 import {IntegrationConfigWatcher} from './lib/integration-config.js';
+import {getActorPosition, getSpriteBounds, getSpritePosition, shouldShowSprite} from './lib/sprite-geometry.js';
 import {
+    getMonitorGeometryKey,
     getPositionPersistence,
     normalizePositionForSave,
     restoreStoredPosition,
@@ -47,8 +49,8 @@ export default class LumenPetExtension extends Extension {
                 this._finishDialogue();
                 this._behavior?.resume('panel');
             }
-            else if (interaction === 'hover')
-                this._behavior?.requestAction('look');
+            else if (interaction === 'hover' || interaction === 'hover-end')
+                this._behavior?.setHovered(interaction === 'hover');
             else if (interaction === 'click')
                 this._handlePetClick();
         });
@@ -58,10 +60,13 @@ export default class LumenPetExtension extends Extension {
         this._walker = new AutonomousWalker({
             getPosition: () => {
                 const [x, y] = this._pet.actor.get_position();
-                return {x, y};
+                return getSpritePosition({x, y}, this._getDisplaySize());
             },
-            setPosition: (x, y) => this._pet.setPosition(x, y),
-            getSize: () => ({width: this._pet.actor.width, height: this._pet.actor.height}),
+            setPosition: (x, y) => {
+                const actor = getActorPosition({x, y}, this._getDisplaySize());
+                this._pet.setPosition(actor.x, actor.y);
+            },
+            getSize: () => getSpriteBounds(this._getDisplaySize()),
             getMonitors: () => Main.layoutManager.monitors,
             getWorkAreaForMonitor: index => Main.layoutManager.getWorkAreaForMonitor?.(index) ?? null,
             canEnterMonitor: monitor => !this._settings.get_boolean('hide-in-fullscreen') ||
@@ -142,14 +147,17 @@ export default class LumenPetExtension extends Extension {
         });
         this._eventBridge.start();
 
-        // The display actor passes input through; only the small center button
-        // receives clicks, leaving the transparent area around the pet alone.
+        // The visual actor passes input through. Only the sprite's input bands
+        // and visible controls receive pointer events.
         this._updateFullscreenTracking();
 
         this._restorePosition();
         this._updateFullscreenBehavior();
         this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
+            this._pet.refreshDragBounds();
+            this._restoringMonitors = true;
             this._behavior.cancelCurrent();
+            this._restoringMonitors = false;
             this._restorePosition();
             this._updateFullscreenBehavior();
         });
@@ -167,7 +175,6 @@ export default class LumenPetExtension extends Extension {
         });
         this._fullscreenChangedId = this._settings.connect('changed::hide-in-fullscreen', () => {
             this._finishDialogue();
-            this._updateFullscreenTracking();
             this._updateFullscreenBehavior();
         });
         this._soundsChangedId = this._settings.connect('changed::sounds-enabled', () => {
@@ -193,6 +200,7 @@ export default class LumenPetExtension extends Extension {
         });
         this._mouseInteractionsChangedId = this._settings.connect('changed::mouse-interactions-enabled', () => {
             this._finishDialogue();
+            this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));
             this._updateFullscreenBehavior();
         });
         this._walkSpeedChangedId = this._settings.connect('changed::walk-speed', () => {
@@ -228,11 +236,7 @@ export default class LumenPetExtension extends Extension {
         }
 
         if (this._pet) {
-            if (this._petChromeAdded) {
-                Main.layoutManager.removeChrome(this._pet.clickTarget);
-                Main.layoutManager.removeChrome(this._pet.actor);
-                this._petChromeAdded = false;
-            }
+            this._pet.removeChrome();
             this._pet.destroy();
             this._pet = null;
         }
@@ -375,6 +379,7 @@ export default class LumenPetExtension extends Extension {
             return;
         }
         if (action.id === 'walk') {
+            this._pet.setWalkSpeed(this._settings.get_int('walk-speed'));
             this._walker.start({
                 durationMs: action.durationMs,
                 speed: this._settings.get_int('walk-speed'),
@@ -389,59 +394,25 @@ export default class LumenPetExtension extends Extension {
     }
 
     _updateFullscreenTracking() {
-        if (!this._pet)
-            return;
-
-        if (this._petChromeAdded) {
-            Main.layoutManager.removeChrome(this._pet.clickTarget);
-            Main.layoutManager.removeChrome(this._pet.actor);
-            // When tracking is removed, the Shell does not automatically
-            // make actors visible again, so restore visibility explicitly.
-            this._pet.actor.visible = true;
-            this._pet.clickTarget.visible = true;
-        }
-
-        Main.layoutManager.addTopChrome(this._pet.actor, {
-            affectsStruts: false,
-            affectsInputRegion: false,
-            // Visibility is managed per monitor in _updateFullscreenBehavior.
-            // Shell chrome tracking has had inconsistent results across
-            // monitors, so do not let it override this policy.
-            trackFullscreen: false,
-        });
-        Main.layoutManager.addTopChrome(this._pet.clickTarget, {
-            affectsStruts: false,
-            affectsInputRegion: true,
-            trackFullscreen: false,
-        });
-        this._petChromeAdded = true;
-        this._pet.refreshBubbleFullscreenTracking();
+        this._pet?.addChrome();
     }
 
     _updateFullscreenBehavior() {
         if (!this._behavior || !this._settings || !this._pet?.actor)
             return;
-        if (!this._settings.get_boolean('hide-in-fullscreen')) {
-            this._pet.actor.visible = true;
-            this._pet.setMouseInteractionsEnabled(
-                this._settings.get_boolean('mouse-interactions-enabled'));
-            this._behavior.resume('fullscreen');
-            return;
-        }
         const [x, y] = this._pet.actor.get_position();
-        const centerX = x + this._pet.actor.width / 2;
-        const centerY = y + this._pet.actor.height / 2;
-        const monitor = Main.layoutManager.monitors.find(item =>
-            centerX >= item.x && centerX < item.x + item.width &&
-            centerY >= item.y && centerY < item.y + item.height);
-        const monitorInFullscreen = monitor && global.display.get_monitor_in_fullscreen(monitor.index);
-        this._pet.actor.visible = !monitorInFullscreen;
-        this._pet.setMouseInteractionsEnabled(
-            this._settings.get_boolean('mouse-interactions-enabled') && !monitorInFullscreen);
-        if (monitorInFullscreen)
-            this._behavior.pause('fullscreen');
-        else
+        const visible = shouldShowSprite({
+            hideInFullscreen: this._settings.get_boolean('hide-in-fullscreen'),
+            actorPosition: {x, y},
+            displaySize: this._getDisplaySize(),
+            monitors: Main.layoutManager.monitors,
+            isFullscreen: index => global.display.get_monitor_in_fullscreen(index),
+        });
+        this._pet.setPresentationVisible(visible);
+        if (visible)
             this._behavior.resume('fullscreen');
+        else
+            this._behavior.pause('fullscreen');
     }
 
     _restorePosition() {
@@ -449,16 +420,25 @@ export default class LumenPetExtension extends Extension {
         if (!monitors.length || !this._pet)
             return;
 
-        const restored = restoreStoredPosition({
+        const displaySize = this._getDisplaySize();
+        const geometry = this._settings.get_string('position-monitor-geometry');
+        const stored = {
             monitorIndex: this._settings.get_int('position-monitor'),
             x: this._settings.get_int('position-x'),
             y: this._settings.get_int('position-y'),
-        }, {width: this._pet.actor.width, height: this._pet.actor.height}, monitors,
-        Main.layoutManager.primaryMonitor);
+            monitorGeometry: geometry,
+        };
+        // Older settings stored the Shell actor origin. Convert once on the
+        // next save. Avoid overwriting the saved geometry during startup or
+        // a temporary monitor topology change.
+        if (!geometry)
+            Object.assign(stored, getSpritePosition(stored, displaySize));
+        const restored = restoreStoredPosition(stored, getSpriteBounds(displaySize), monitors,
+            Main.layoutManager.primaryMonitor);
         if (!restored)
             return;
-        this._pet.setPosition(restored.x, restored.y);
-        this._persistPosition(restored.x, restored.y);
+        const actor = getActorPosition(restored, displaySize);
+        this._pet.setPosition(actor.x, actor.y);
     }
 
     _savePosition(x, y) {
@@ -466,25 +446,27 @@ export default class LumenPetExtension extends Extension {
             return;
 
         const monitors = Main.layoutManager.monitors;
-        const size = {width: this._pet.actor.width, height: this._pet.actor.height};
-        const saved = normalizePositionForSave({x, y}, size, monitors);
+        const displaySize = this._getDisplaySize();
+        const size = getSpriteBounds(displaySize);
+        const saved = normalizePositionForSave(getSpritePosition({x, y}, displaySize), size, monitors);
         if (!saved)
             return;
 
         if (saved.wasClamped) {
-            x = saved.position.x;
-            y = saved.position.y;
-            this._pet.setPosition(x, y);
+            const actor = getActorPosition(saved.position, displaySize);
+            this._pet.setPosition(actor.x, actor.y);
         }
 
         this._writePosition(saved);
+        this._updateFullscreenBehavior();
     }
 
     _persistPosition(x, y) {
-        if (!this._settings || !Main.layoutManager.monitors.length || !this._pet)
+        if (!this._settings || !Main.layoutManager.monitors.length || !this._pet || this._restoringMonitors)
             return;
-        const saved = getPositionPersistence({x, y},
-            {width: this._pet.actor.width, height: this._pet.actor.height}, Main.layoutManager.monitors);
+        const displaySize = this._getDisplaySize();
+        const saved = getPositionPersistence(getSpritePosition({x, y}, displaySize),
+            getSpriteBounds(displaySize), Main.layoutManager.monitors);
         if (!saved)
             return;
         this._writePosition(saved);
@@ -496,5 +478,6 @@ export default class LumenPetExtension extends Extension {
         this._settings.set_int('position-monitor', saved.monitor.index);
         this._settings.set_int('position-x', saved.x);
         this._settings.set_int('position-y', saved.y);
+        this._settings.set_string('position-monitor-geometry', getMonitorGeometryKey(saved.monitor));
     }
 }

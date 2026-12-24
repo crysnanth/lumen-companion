@@ -16,15 +16,17 @@ const LEGACY_STATES = [
 }));
 
 const AUTONOMOUS_STATES = [
-    ['walk-right', 'walk-right-0.png', 160, true],
-    ['walk-left', 'walk-left-0.png', 160, true],
-    ['sitting', 'sitting-0.png', 800, true],
-    ['looking', 'looking-0.png', 700, true],
-    ['stretching', 'stretching-0.png', 650, false],
-    ['waving', 'waving-0.png', 500, false],
-    ['patted', 'patted-0.png', 450, false],
-    ['sleeping-cozy', 'sleeping-cozy-0.png', 900, true],
-].map(([id, file, delay, loop]) => ({id, files: [file], delays: [delay], loop, fallback: 'idle'}));
+    ['walk-right', 'walk-right', [0, 1, 2, 3], [180, 180, 180, 180], true],
+    ['walk-left', 'walk-left', [0, 1, 2, 3], [180, 180, 180, 180], true],
+    ['sitting', 'sitting', [0], [800], true],
+    ['looking', 'looking', [0], [700], true],
+    ['stretching', 'stretching', [0], [650], false],
+    ['waving', 'waving', [0], [500], false],
+    ['patted', 'patted', [0], [450], false],
+    ['sleeping-cozy', 'sleeping-cozy', [0, 1, 2, 1], [1000, 800, 1000, 800], true],
+].map(([id, prefix, indexes, delays, loop]) => ({
+    id, files: indexes.map(index => `${prefix}-${index}.png`), delays, loop, fallback: 'idle',
+}));
 
 export const ANIMATION_MANIFEST = Object.freeze(
     [...LEGACY_STATES, ...AUTONOMOUS_STATES].map(animation => Object.freeze({

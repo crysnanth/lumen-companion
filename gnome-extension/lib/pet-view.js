@@ -8,11 +8,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {AnimationController} from './animation-controller.js';
 import {ANIMATION_MANIFEST} from './animation-manifest.js';
 import {getBubblePlacement} from './bubble-position.js';
+import {getMonitorBounds} from './monitor-geometry.js';
 import {PetPanel} from './pet-panel.js';
 import {SpeechBubble} from './speech-bubble.js';
+import {containsSpritePoint, getSpriteHitboxes, SPRITE_Y} from './sprite-geometry.js';
 const BASE_DISPLAY_SIZE = 128;
 const MESSAGE_TIMEOUT_MS = 5000;
-const SPRITE_Y = 76;
 
 export class PetView {
     constructor(extension, onPositionChanged, onInteraction = null) {
@@ -23,7 +24,18 @@ export class PetView {
         this._viewWidth = BASE_DISPLAY_SIZE * 2;
         this._viewHeight = BASE_DISPLAY_SIZE + 80;
         this._spriteX = (this._viewWidth - BASE_DISPLAY_SIZE) / 2;
-        this._clickTargetSize = 40;
+        this._hitTargets = [];
+        this._hitboxes = [];
+        this._hitboxState = 'idle';
+        this._mouseEnabled = true;
+        this._presentationVisible = true;
+        this._hovered = false;
+        this._hoverCheckId = 0;
+        this._animationsEnabled = true;
+        this._sleepSourceId = 0;
+        this._sleepGlyphIndex = 0;
+        this._dragging = false;
+        this._chromeAdded = false;
         this.actor = new St.Widget({
             width: this._viewWidth,
             height: this._viewHeight,
@@ -49,14 +61,11 @@ export class PetView {
         this._bubble.setWidth(this._viewWidth);
         this.actor.add_child(this._panel.actor);
 
-        this.clickTarget = new St.Button({
-            width: this._clickTargetSize,
-            height: this._clickTargetSize,
-            reactive: true,
+        this._sleepGlyph = new St.Label({
+            reactive: false,
             can_focus: false,
-            track_hover: true,
-            accessible_name: 'Abrir painel do Lúmen',
-            style: 'background-color: transparent; border: none; padding: 0;',
+            visible: false,
+            style: 'color: #B9F8FF; font-weight: bold; font-size: 15px;',
         });
         this._dragOverlay = new St.Widget({
             width: global.stage.width,
@@ -77,43 +86,20 @@ export class PetView {
             },
         };
 
-        // The actual visual actor stays click-through. GNOME Shell drags a
-        // temporary clone from the small central button and accepts it on the
-        // full-stage target, so the regular desktop never receives a window.
+        // The drag image is independent of the original actor, which is hidden
+        // during the drag. Shell uses the source position to retain the pointer
+        // offset and for snap-back on cancellation.
         this._dragDelegate = {
-            getDragActor: () => new Clutter.Clone({source: this.actor}),
+            getDragActor: () => this._createDragActor(),
             getDragActorSource: () => this.actor,
         };
-        this.clickTarget._delegate = this._dragDelegate;
-        this._draggable = DND.makeDraggable(this.clickTarget, {
-            restoreOnSuccess: false,
-        });
-        const clickAction = new Clutter.ClickAction();
-        clickAction.connect('clicked', () => {
-            if (this._onInteraction)
-                this._onInteraction('click');
-            else
-                this.togglePanel();
-        });
-        this._draggable.addClickAction(clickAction);
-        this._draggable.connect('drag-begin', () => {
-            this._onInteraction?.('drag-begin');
-            this._startDrag();
-        });
-        this._draggable.connect('drag-end', () => {
-            this._finishDrag();
-            const [x, y] = this.actor.get_position();
-            this._onPositionChanged?.(x, y);
-            this._onInteraction?.('drag-end');
-        });
-        this._draggable.connect('drag-cancelled', () => {
-            this._finishDrag();
-            this._onInteraction?.('drag-end');
-        });
-        this.clickTarget.connect('enter-event', () => {
-            this._onInteraction?.('hover');
-            return Clutter.EVENT_PROPAGATE;
-        });
+        // Each band is independently reactive. Transparent space between
+        // bands remains available to applications underneath the pet.
+        const maxBands = Math.max(...ANIMATION_MANIFEST.map(animation =>
+            getSpriteHitboxes(animation.id, BASE_DISPLAY_SIZE).length));
+        for (let i = 0; i < maxBands; i++)
+            this._hitTargets.push(this._createHitTarget());
+        this._syncHitboxes('idle');
 
         for (const animation of ANIMATION_MANIFEST) {
             const frames = [];
@@ -144,6 +130,7 @@ export class PetView {
             this._frames.set(animation.id, frames);
         }
 
+        this.actor.add_child(this._sleepGlyph);
         this._animation = new AnimationController((state, index) => {
             this._showFrame(state, index);
         });
@@ -160,11 +147,9 @@ export class PetView {
         this._viewWidth = displaySize * 2;
         this._viewHeight = displaySize + 80;
         this._spriteX = (this._viewWidth - displaySize) / 2;
-        this._clickTargetSize = Math.round(displaySize * 40 / BASE_DISPLAY_SIZE);
         this.actor.set_size(this._viewWidth, this._viewHeight);
         this._bubble.setWidth(this._viewWidth);
         this._panel.setWidth(this._viewWidth);
-        this.clickTarget.set_size(this._clickTargetSize, this._clickTargetSize);
 
         for (const frames of this._frames.values()) {
             for (const frame of frames) {
@@ -174,6 +159,7 @@ export class PetView {
         }
 
         const [x, y] = this.actor.get_position();
+        this._syncHitboxes(this._hitboxState);
         this.setPosition(x, y);
         this._renderMessage();
     }
@@ -186,22 +172,79 @@ export class PetView {
     setAutonomousAction(action) {
         this._autonomousAction = action;
         this._animation.setState(action?.animation ?? this._agentState);
+        this._updateSleepEffect();
     }
 
     setAnimationsEnabled(enabled) {
+        this._animationsEnabled = Boolean(enabled);
         this._animation.setAnimationsEnabled(enabled);
+        this._updateSleepEffect();
+    }
+
+    setWalkSpeed(speed) {
+        this._animation.setWalkSpeed(speed);
     }
 
     setMouseInteractionsEnabled(enabled) {
-        this.clickTarget.reactive = Boolean(enabled);
-        this.clickTarget.visible = Boolean(enabled);
+        this._mouseEnabled = Boolean(enabled);
+        this._syncHitboxes(this._hitboxState);
+        if (!this._mouseEnabled)
+            this._setHovered(false);
+    }
+
+    setPresentationVisible(visible) {
+        visible = Boolean(visible);
+        if (this._presentationVisible === visible)
+            return;
+        this._presentationVisible = visible;
+        this.actor.visible = visible;
+        this._syncHitboxes(this._hitboxState);
+        if (visible)
+            this._renderMessage();
+        else {
+            this._setHovered(false);
+            this._hideBubble();
+        }
+    }
+
+    addChrome() {
+        if (this._chromeAdded)
+            return;
+        Main.layoutManager.addTopChrome(this.actor, {
+            affectsStruts: false, affectsInputRegion: false, trackFullscreen: false,
+        });
+        for (const target of this._hitTargets) {
+            Main.layoutManager.addTopChrome(target, {
+                affectsStruts: false, affectsInputRegion: true, trackFullscreen: false,
+            });
+        }
+        this._chromeAdded = true;
+    }
+
+    removeChrome() {
+        if (!this._chromeAdded)
+            return;
+        for (const target of this._hitTargets)
+            Main.layoutManager.removeChrome(target);
+        Main.layoutManager.removeChrome(this.actor);
+        this._chromeAdded = false;
+    }
+
+    refreshDragBounds() {
+        if (!this._dragging)
+            return;
+        const bounds = getMonitorBounds(Main.layoutManager.monitors) ??
+            {x: 0, y: 0, width: global.stage.width, height: global.stage.height};
+        this._dragOverlay.set_position(bounds.x, bounds.y);
+        this._dragOverlay.set_size(bounds.width, bounds.height);
     }
 
     setPosition(x, y) {
         this.actor.set_position(x, y);
-        this.clickTarget.set_position(
-            x + this._spriteX + (this._displaySize - this._clickTargetSize) / 2,
-            y + SPRITE_Y + (this._displaySize - this._clickTargetSize) / 2);
+        for (let i = 0; i < this._hitboxes.length; i++) {
+            const rect = this._hitboxes[i];
+            this._hitTargets[i].set_position(x + rect.x, y + rect.y);
+        }
         this._positionBubble();
     }
 
@@ -240,19 +283,183 @@ export class PetView {
     }
 
     destroy() {
+        this._destroying = true;
+        this._stopSleepEffect();
+        if (this._hoverCheckId) {
+            GLib.Source.remove(this._hoverCheckId);
+            this._hoverCheckId = 0;
+        }
         this._removeMessageTimeout();
         this._animation.destroy();
         this._finishDrag();
-        this._draggable = null;
+        this.removeChrome();
         this._panel.destroy();
         this._removeBubbleChrome();
         this._bubble.destroy();
-        this.clickTarget.destroy();
+        for (const target of this._hitTargets)
+            target.destroy();
+        this._hitTargets = [];
         this._dragOverlay.destroy();
         this._frames.clear();
         this._visibleFrame = null;
         this.actor.destroy();
         this.actor = null;
+    }
+
+    _createHitTarget() {
+        const target = new St.Button({
+            reactive: true,
+            can_focus: false,
+            track_hover: true,
+            accessible_name: 'Abrir painel do Lúmen',
+            style: 'background-color: transparent; border: none; padding: 0;',
+        });
+        target._delegate = this._dragDelegate;
+        const draggable = DND.makeDraggable(target, {restoreOnSuccess: false});
+        const clickAction = new Clutter.ClickAction();
+        clickAction.connect('clicked', () => this._activate());
+        draggable.addClickAction(clickAction);
+        draggable.connect('drag-begin', () => {
+            this._onInteraction?.('drag-begin');
+            this._startDrag();
+        });
+        draggable.connect('drag-end', (_draggable, _time, accepted) => {
+            this._finishDrag();
+            if (this._destroying || !this.actor)
+                return;
+            if (accepted) {
+                const [x, y] = this.actor.get_position();
+                this._onPositionChanged?.(x, y);
+            }
+            this._onInteraction?.('drag-end');
+        });
+        // Shell animates a cancelled drag back to its source before emitting
+        // drag-end. Keep the original hidden until that animation finishes.
+        target.connect('enter-event', () => {
+            this._queueHoverCheck();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        target.connect('leave-event', () => {
+            this._queueHoverCheck();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        target.connect('key-press-event', (_actor, event) => {
+            const key = event.get_key_symbol();
+            if (![Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(key))
+                return Clutter.EVENT_PROPAGATE;
+            this._activate();
+            return Clutter.EVENT_STOP;
+        });
+        return target;
+    }
+
+    _activate() {
+        if (this._onInteraction)
+            this._onInteraction('click');
+        else
+            this.togglePanel();
+    }
+
+    _syncHitboxes(state) {
+        this._hitboxState = state;
+        this._hitboxes = getSpriteHitboxes(state, this._displaySize);
+        const largest = this._hitboxes.reduce((best, rect, index, all) =>
+            rect.width * rect.height > all[best].width * all[best].height ? index : best, 0);
+        for (let i = 0; i < this._hitTargets.length; i++) {
+            const target = this._hitTargets[i];
+            const rect = this._hitboxes[i];
+            target.visible = Boolean(rect && this._mouseEnabled && this._presentationVisible);
+            target.reactive = target.visible;
+            target.can_focus = target.visible && i === largest;
+            if (rect)
+                target.set_size(rect.width, rect.height);
+        }
+        const [x, y] = this.actor.get_position();
+        for (let i = 0; i < this._hitboxes.length; i++)
+            this._hitTargets[i].set_position(x + this._hitboxes[i].x, y + this._hitboxes[i].y);
+    }
+
+    _queueHoverCheck() {
+        if (this._destroying || this._hoverCheckId)
+            return;
+        // Crossing between adjacent bands emits leave and enter separately.
+        // Check after both events have been dispatched.
+        this._hoverCheckId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._hoverCheckId = 0;
+            const [pointerX, pointerY] = global.get_pointer();
+            const [x, y] = this.actor.get_position();
+            const hovered = this._mouseEnabled && this._presentationVisible && !this._dragging &&
+                this._hitTargets.some(target => target.visible && target.hover) &&
+                containsSpritePoint(this._hitboxState, this._displaySize, pointerX - x, pointerY - y);
+            this._setHovered(hovered);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _setHovered(hovered) {
+        if (this._hovered === hovered)
+            return;
+        this._hovered = hovered;
+        if (!hovered && this._renderState && this._hitboxState !== this._renderState)
+            this._syncHitboxes(this._renderState);
+        this._onInteraction?.(hovered ? 'hover' : 'hover-end');
+    }
+
+    _createDragActor() {
+        const actor = new St.Widget({
+            width: this._viewWidth,
+            height: this._viewHeight,
+            reactive: false,
+        });
+        const icon = new St.Icon({
+            gicon: this._visibleFrame.gicon,
+            icon_size: this._displaySize,
+        });
+        icon.set_content_scaling_filters(Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
+        icon.set_position(this._spriteX, SPRITE_Y);
+        actor.add_child(icon);
+        return actor;
+    }
+
+    _updateSleepEffect() {
+        const sleeping = this._autonomousAction?.id === 'sleep' &&
+            this._animationsEnabled && this._presentationVisible;
+        if (!sleeping) {
+            this._stopSleepEffect();
+            return;
+        }
+        if (this._sleepSourceId)
+            return;
+        this._sleepGlyphIndex = 0;
+        const showGlyph = () => {
+            const glyphs = ['Z', 'Zz', 'Zzz…'];
+            const y = SPRITE_Y + this._displaySize * 0.43;
+            this._sleepGlyph.remove_all_transitions();
+            this._sleepGlyph.text = glyphs[this._sleepGlyphIndex++ % glyphs.length];
+            this._sleepGlyph.set_position(this._spriteX + this._displaySize * 0.82, y);
+            this._sleepGlyph.opacity = 255;
+            this._sleepGlyph.visible = true;
+            this._sleepGlyph.ease({
+                y: y - this._displaySize * 0.18,
+                opacity: 0,
+                duration: 1350,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        };
+        showGlyph();
+        this._sleepSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1700, () => {
+            showGlyph();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopSleepEffect() {
+        if (this._sleepSourceId) {
+            GLib.Source.remove(this._sleepSourceId);
+            this._sleepSourceId = 0;
+        }
+        this._sleepGlyph.remove_all_transitions();
+        this._sleepGlyph.visible = false;
     }
 
     _removeMessageTimeout() {
@@ -263,8 +470,10 @@ export class PetView {
     }
 
     _startDrag() {
-        this._dragOverlay.set_position(0, 0);
-        this._dragOverlay.set_size(global.stage.width, global.stage.height);
+        this._dragging = true;
+        this._setHovered(false);
+        this.actor.opacity = 0;
+        this.refreshDragBounds();
         this._dragOverlay.visible = true;
         Main.layoutManager.addTopChrome(this._dragOverlay, {
             affectsStruts: false,
@@ -273,6 +482,9 @@ export class PetView {
     }
 
     _finishDrag() {
+        this._dragging = false;
+        if (this.actor)
+            this.actor.opacity = 255;
         if (!this._dragOverlay || !this._dragOverlay.get_parent())
             return;
 
@@ -281,7 +493,7 @@ export class PetView {
     }
 
     _renderMessage() {
-        if (this._panel.actor.visible || !this._message) {
+        if (!this._presentationVisible || this._panel.actor.visible || !this._message) {
             this._hideBubble();
             return;
         }
@@ -348,7 +560,9 @@ export class PetView {
     }
 
     _syncBubbleChrome(hasActions) {
-        const trackFullscreen = this._extension._settings?.get_boolean('hide-in-fullscreen') ?? false;
+        // Visibility follows the pet's monitor policy, including when a
+        // bubble is placed on a neighboring monitor.
+        const trackFullscreen = false;
         const trackChanged = this._bubbleChromeAdded && trackFullscreen !== this._bubbleTrackFullscreen;
         if (trackChanged)
             this._removeBubbleChrome();
@@ -391,6 +605,11 @@ export class PetView {
     }
 
     _showFrame(state, index) {
+        this._renderState = state;
+        // Keep the original silhouette while looking at the pointer. Otherwise
+        // the pose change itself can move the hit area out from under it.
+        if (state !== this._hitboxState && !(this._hovered && state === 'looking'))
+            this._syncHitboxes(state);
         const nextFrame = this._frames.get(state)?.[index];
         if (!nextFrame || nextFrame === this._visibleFrame)
             return;

@@ -73,4 +73,15 @@ staticController.setState('static-loop');
 wait(100);
 assert(staticFrames.length === 1, 'single-frame looping poses schedule no repeating timer');
 staticController.destroy();
+const walking = new AnimationController(() => {});
+const walkAnimation = ANIMATION_MANIFEST.find(animation => animation.id === 'walk-right');
+walking.setWalkSpeed(50);
+const slowDelay = walking._frameDelay(walkAnimation, 0);
+walking.setWalkSpeed(220);
+assert(walking._frameDelay(walkAnimation, 0) < slowDelay,
+    'walking frames follow the configured walking speed');
+walking.setState('walk-right');
+walking.setWalkSpeed(115);
+walking.setState('idle');
+walking.destroy();
 print('PASS: animation toggle, static states, completion resume and timer cleanup');

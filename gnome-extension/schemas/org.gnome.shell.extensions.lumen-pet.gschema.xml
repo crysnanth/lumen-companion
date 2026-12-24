@@ -89,6 +89,11 @@
       <summary>Monitor do Lúmen</summary>
       <description>Índice do monitor que contém o personagem.</description>
     </key>
+    <key name="position-monitor-geometry" type="s">
+      <default>''</default>
+      <summary>Geometria do monitor do Lúmen</summary>
+      <description>Geometria do monitor na última posição salva, usada para restaurar o sprite mesmo se os índices mudarem.</description>
+    </key>
     <key name="position-x" type="i">
       <default>24</default>
       <summary>Posição horizontal do Lúmen</summary>

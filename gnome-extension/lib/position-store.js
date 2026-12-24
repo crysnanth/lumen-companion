@@ -2,6 +2,25 @@ function clamp(value, minimum, maximum) {
     return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
 }
 
+export function getMonitorGeometryKey(monitor) {
+    return [monitor.x, monitor.y, monitor.width, monitor.height].join(',');
+}
+
+function findSavedMonitor(savedPosition, monitors, primaryMonitor) {
+    if (!savedPosition.monitorGeometry)
+        return monitors.find(item => item.index === savedPosition.monitorIndex) ?? primaryMonitor ?? monitors[0];
+
+    const exact = monitors.find(item => getMonitorGeometryKey(item) === savedPosition.monitorGeometry);
+    if (exact)
+        return exact;
+
+    // A display can be reindexed or moved after a session restart. A unique
+    // matching size is a useful fallback; ambiguous layouts use the primary.
+    const [, , width, height] = savedPosition.monitorGeometry.split(',').map(Number);
+    const sameSize = monitors.filter(item => item.width === width && item.height === height);
+    return (sameSize.length === 1 ? sameSize[0] : null) ?? primaryMonitor ?? monitors[0];
+}
+
 export function isPositionCoveredByMonitors(position, size, monitors) {
     if (!monitors.length || size.width <= 0 || size.height <= 0)
         return false;
@@ -91,8 +110,7 @@ export function normalizePositionForSave(position, size, monitors) {
 export function restoreStoredPosition(savedPosition, size, monitors, primaryMonitor = null) {
     if (!monitors.length)
         return null;
-    const monitor = monitors.find(item => item.index === savedPosition.monitorIndex) ??
-        primaryMonitor ?? monitors[0];
+    const monitor = findSavedMonitor(savedPosition, monitors, primaryMonitor);
     const position = {x: monitor.x + savedPosition.x, y: monitor.y + savedPosition.y};
     if (isPositionCoveredByMonitors(position, size, monitors))
         return {monitor, ...position, wasClamped: false};

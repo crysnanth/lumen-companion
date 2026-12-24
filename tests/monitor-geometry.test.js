@@ -1,4 +1,5 @@
-import {clampPosition, findAdjacentMonitor, findAdjacentMonitors, findMonitorForPet, getWorkArea} from '../gnome-extension/lib/monitor-geometry.js';
+import {clampPosition, findAdjacentMonitor, findAdjacentMonitors, findMonitorForPet,
+    getMonitorBounds, getWorkArea} from '../gnome-extension/lib/monitor-geometry.js';
 
 function assert(condition, message) {
     if (!condition)
@@ -8,6 +9,10 @@ function assert(condition, message) {
 const left = {index: 0, x: -1920, y: 0, width: 1920, height: 1080};
 const right = {index: 1, x: 0, y: 120, width: 1600, height: 900};
 const above = {index: 2, x: -800, y: -900, width: 800, height: 900};
+const bounds = getMonitorBounds([left, right, above]);
+assert(bounds.x === -1920 && bounds.y === -900 && bounds.width === 3520 && bounds.height === 1980,
+    'drag bounds include negative and vertically arranged monitors');
+assert(getMonitorBounds([]) === null, 'an empty topology has no drag bounds');
 assert(findAdjacentMonitor(left, 1, [left, right]) === right,
     'side-by-side monitors are adjacent even with a negative origin');
 assert(findAdjacentMonitor(right, -1, [left, right]) === left,

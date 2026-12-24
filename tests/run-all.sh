@@ -4,6 +4,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# GJS 1.82 can misdecode non-ASCII module paths. A temporary symlink keeps
+# module imports on an ASCII path while the working directory stays at root.
+TEST_ROOT="$ROOT_DIR"
+if (LC_ALL=C; [[ "$ROOT_DIR" == *[![:print:]]* ]]); then
+    TEST_TMP="$(mktemp -d /tmp/lumen-tests.XXXXXXXX)"
+    ln -s "$ROOT_DIR" "$TEST_TMP/project"
+    TEST_ROOT="$TEST_TMP/project"
+    trap 'rm -f "$TEST_TMP/project"; rmdir "$TEST_TMP"' EXIT
+fi
+
 test_files=(
     tests/agent-adapters.test.js
     tests/animation-controller.test.js
@@ -25,12 +35,13 @@ test_files=(
     tests/pet-panel-formatter.test.js
     tests/position-store.test.js
     tests/sound-controller.test.js
+    tests/sprite-geometry.test.js
     tests/state-machine.test.js
 )
 
 for test_file in "${test_files[@]}"; do
     printf '==> %s\n' "$test_file"
-    gjs -m "$test_file"
+    gjs -m "$TEST_ROOT/$test_file"
 done
 
 printf '==> glib-compile-schemas --strict --dry-run gnome-extension/schemas\n'

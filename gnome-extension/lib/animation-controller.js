@@ -18,6 +18,25 @@ export class AnimationController {
         this._sourceId = 0;
         this._resumeState = 'idle';
         this._animationsEnabled = true;
+        this._walkSpeed = 115;
+    }
+
+    setWalkSpeed(speed) {
+        const value = Number.isFinite(speed) ? Math.min(220, Math.max(50, speed)) : 115;
+        if (value === this._walkSpeed)
+            return;
+        this._walkSpeed = value;
+        if (this._state?.startsWith('walk-')) {
+            this._removeSource();
+            this._scheduleNextFrame();
+        }
+    }
+
+    _frameDelay(animation, step) {
+        const delay = animation.delays[step];
+        return animation.id.startsWith('walk-')
+            ? Math.max(70, Math.round(delay * 115 / this._walkSpeed))
+            : delay;
     }
 
     setAnimationsEnabled(enabled) {
@@ -96,7 +115,7 @@ export class AnimationController {
 
         this._sourceId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
-            animation.delays[this._step],
+            this._frameDelay(animation, this._step),
             () => {
                 this._sourceId = 0;
                 this._step = (this._step + 1) % animation.files.length;
