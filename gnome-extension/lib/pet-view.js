@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -16,6 +17,7 @@ import {PetPanel} from './pet-panel.js';
 import {PresentationState} from './presentation-state.js';
 import {clipRectangleToMonitors} from './position-store.js';
 import {SpeechBubble} from './speech-bubble.js';
+import {ShellDragGesture} from './shell-drag-gesture.js';
 import {
     containsSpritePoint,
     getSpriteHitboxes,
@@ -58,7 +60,8 @@ export class PetView {
         this._sleepSourceId = 0;
         this._sleepGlyphIndex = 0;
         this._dragging = false;
-        this._activeDragTarget = null;
+        this._dragGesture = new ShellDragGesture();
+        this._dragCancelId = 0;
         this._chromeAdded = false;
         this.actor = new St.Widget({
             width: this._viewWidth,
@@ -149,8 +152,22 @@ export class PetView {
         this._focusRing.set_position(this._spriteX, SPRITE_Y);
         this.actor.add_child(this._focusRing);
         this._focusProxy = new St.Widget({
-            reactive: false, can_focus: false, width: 1, height: 1,
+            reactive: true, can_focus: true, width: 1, height: 1,
+            accessible_name: 'Lúmen. Enter abre o painel. Menu abre as ações rápidas.',
         });
+        // Keyboard focus needs a reactive actor in Clutter. Keep this proxy
+        // out of pointer picking so it never intercepts application clicks.
+        Shell.util_set_hidden_from_pick(this._focusProxy, true);
+        this._focusProxy.set_position(this._spriteX, SPRITE_Y);
+        this._focusProxy.connect('key-focus-in', () => {
+            if (!this._destroying)
+                this._focusRing.visible = true;
+        });
+        this._focusProxy.connect('key-focus-out', () => {
+            if (!this._destroying)
+                this._focusRing.visible = false;
+        });
+        this._focusProxy.connect('key-press-event', (_actor, event) => this._handleInteractionKey(event));
         this.actor.add_child(this._focusProxy);
         this.actor.add_child(this._sleepGlyph);
         for (const target of this._hitTargets)
@@ -183,6 +200,7 @@ export class PetView {
         this._spriteActor.set_position(this._spriteX, SPRITE_Y);
         this._focusRing.set_size(displaySize, displaySize);
         this._focusRing.set_position(this._spriteX, SPRITE_Y);
+        this._focusProxy.set_position(this._spriteX, SPRITE_Y);
 
         const [x, y] = this.actor.get_position();
         this._syncHitboxes(this._hitboxState);
@@ -238,10 +256,13 @@ export class PetView {
             return;
         this._mouseEnabled = Boolean(enabled);
         this._interactionPolicy.enabled = this._mouseEnabled;
-        if (!this._mouseEnabled && this._activeDragTarget)
-            this._cancelActiveDrag();
+        if (!this._mouseEnabled)
+            this._cancelPointerGesture();
+        const focusedTarget = this._hitTargets.includes(global.stage.get_key_focus());
         this._syncHitboxes(this._hitboxState);
         if (!this._mouseEnabled) {
+            if (focusedTarget)
+                this._focusProxy.grab_key_focus();
             this._destroyQuickMenu();
             this._setHovered(false);
         }
@@ -431,11 +452,16 @@ export class PetView {
             GLib.Source.remove(this._dragGuardId);
             this._dragGuardId = 0;
         }
+        if (this._dragCancelId) {
+            GLib.Source.remove(this._dragCancelId);
+            this._dragCancelId = 0;
+        }
         this._removeMessageTimeout();
     }
 
     _destroyAuxiliary() {
         this._destroyQuickMenu();
+        this._cancelPointerGesture();
         this._finishDrag();
         this._removeBubbleChrome();
         this._bubble.destroy();
@@ -490,8 +516,32 @@ export class PetView {
             this._activate(1, {keyboard: event?.type() !== Clutter.EventType.BUTTON_RELEASE});
         });
         target.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 1) {
+                if (!this._interactionPolicy.canClick()) {
+                    draggable.fakeRelease();
+                    return Clutter.EVENT_STOP;
+                }
+                this._dragGesture.press(draggable);
+            }
             if (event.get_button() === 3 && this._openQuickMenu())
                 return Clutter.EVENT_STOP;
+            return Clutter.EVENT_PROPAGATE;
+        });
+        target.connect('button-release-event', () => {
+            this._dragGesture.release(draggable);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        target.connect('touch-event', (_actor, event) => {
+            if (event.type() === Clutter.EventType.TOUCH_BEGIN &&
+                global.display.is_pointer_emulating_sequence(event.get_event_sequence())) {
+                if (!this._interactionPolicy.canClick()) {
+                    draggable.fakeRelease();
+                    return Clutter.EVENT_STOP;
+                }
+                this._dragGesture.press(draggable);
+            } else if (event.type() === Clutter.EventType.TOUCH_END || event.type() === Clutter.EventType.TOUCH_CANCEL) {
+                this._dragGesture.release(draggable);
+            }
             return Clutter.EVENT_PROPAGATE;
         });
         target.connect('key-focus-in', () => {
@@ -505,11 +555,23 @@ export class PetView {
         draggable.connect('drag-begin', () => {
             if (this._destroying)
                 return;
-            this._activeDragTarget = target;
-            this._startDrag();
+            this._dragGesture.begin(draggable);
+            if (!this._startDrag()) {
+                // Shell creates the drag actor after emitting drag-begin.
+                if (!this._dragCancelId) {
+                    this._dragCancelId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                        this._dragCancelId = 0;
+                        this._cancelPointerGesture();
+                        return GLib.SOURCE_REMOVE;
+                    });
+                }
+                return;
+            }
             this._onInteraction?.('drag-begin');
         });
         draggable.connect('drag-end', () => {
+            if (!this._dragGesture.finish(draggable) || !this._dragging)
+                return;
             this._finishDrag();
             if (this._destroying || !this.actor)
                 return;
@@ -531,27 +593,29 @@ export class PetView {
                 this._queueHoverCheck();
             return Clutter.EVENT_PROPAGATE;
         });
-        target.connect('key-press-event', (_actor, event) => {
-            const key = event.get_key_symbol();
-            const shift = Boolean(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
-            if (key === Clutter.KEY_Menu || (key === Clutter.KEY_F10 && shift))
-                return this._openQuickMenu(true) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
-            if (key === Clutter.KEY_Escape) {
-                global.display.focus_default_window(event.get_time());
-                return Clutter.EVENT_STOP;
-            }
-            if (![Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(key))
-                return Clutter.EVENT_PROPAGATE;
-            this._activate(1, {keyboard: true});
-            return Clutter.EVENT_STOP;
-        });
+        target.connect('key-press-event', (_actor, event) => this._handleInteractionKey(event));
         return target;
+    }
+
+    _handleInteractionKey(event) {
+        const key = event.get_key_symbol();
+        const shift = Boolean(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+        if (key === Clutter.KEY_Menu || (key === Clutter.KEY_F10 && shift))
+            return this._openQuickMenu(true) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+        if (key === Clutter.KEY_Escape) {
+            global.display.focus_default_window(event.get_time());
+            return Clutter.EVENT_STOP;
+        }
+        if (![Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(key))
+            return Clutter.EVENT_PROPAGATE;
+        this._activate(1, {keyboard: true});
+        return Clutter.EVENT_STOP;
     }
 
     _focusInteraction() {
         if (this._destroying || !this._presentationVisible)
             return;
-        this._hitTargets.find(target => target.visible && target.can_focus)?.grab_key_focus();
+        this._focusProxy.grab_key_focus();
     }
 
     _openQuickMenu(keyboard = false) {
@@ -664,7 +728,7 @@ export class PetView {
                 target.visible = visible;
             if (target.reactive !== (visible && this._mouseEnabled))
                 target.reactive = visible && this._mouseEnabled;
-            const canFocus = visible && i === largest;
+            const canFocus = visible && this._mouseEnabled && i === largest;
             if (target.can_focus !== canFocus)
                 target.can_focus = canFocus;
             if (rect) {
@@ -800,9 +864,9 @@ export class PetView {
 
     _startDrag() {
         if (this._destroying || !this.actor)
-            return;
+            return false;
         if (!this._interactionPolicy.beginDrag())
-            return;
+            return false;
         if (this._dragGuardId) {
             GLib.Source.remove(this._dragGuardId);
             this._dragGuardId = 0;
@@ -813,33 +877,32 @@ export class PetView {
         this._setHovered(false);
         this.actor.opacity = 0;
         this.refreshDragBounds();
+        return true;
     }
 
-    _cancelActiveDrag() {
-        const target = this._activeDragTarget;
-        const index = this._hitTargets.indexOf(target);
-        this._activeDragTarget = null;
-        if (index < 0 || !this.actor)
-            return;
-        // Destroying the source asks Shell's draggable to cancel its grab.
-        // Replace it first so drag-end callbacks only see live hit targets.
-        if (this._chromeAdded)
-            Main.layoutManager.untrackChrome(target);
-        const replacement = this._createHitTarget();
-        this._hitTargets[index] = replacement;
-        this._appliedHitboxes[index] = null;
-        this.actor.add_child(replacement);
-        if (this._chromeAdded) {
-            Main.layoutManager.trackChrome(replacement, {
-                affectsStruts: false, affectsInputRegion: true, trackFullscreen: false,
-            });
+    _cancelPointerGesture() {
+        if (this._dragCancelId) {
+            GLib.Source.remove(this._dragCancelId);
+            this._dragCancelId = 0;
         }
-        target.destroy();
+        const wasDragging = this._dragging;
+        try {
+            this._dragGesture.cancel(global.get_current_time());
+        } catch (error) {
+            console.warn(`Lúmen: falha ao cancelar arraste do Shell: ${error.message}`);
+        } finally {
+            // The Shell can emit drag-end later, after its snap-back animation.
+            // Local state and the behavior pause must be released immediately.
+            if (wasDragging && this._dragging) {
+                this._finishDrag();
+                if (!this._destroying && this.actor)
+                    this._onInteraction?.('drag-end');
+            }
+        }
     }
 
     _finishDrag() {
         const wasDragging = this._dragging;
-        this._activeDragTarget = null;
         this._dragging = false;
         this._interactionPolicy.endDrag();
         if (wasDragging && !this._destroying && !this._dragGuardId) {

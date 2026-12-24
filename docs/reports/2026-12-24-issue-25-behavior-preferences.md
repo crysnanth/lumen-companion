@@ -10,6 +10,8 @@ Por padrão, a caminhada e as conversas locais estão desligadas. A frequência 
 
 Desabilitar o mouse cancela um arraste em curso, remove a reação de hover e libera a área para os aplicativos. O acesso por teclado permanece disponível. A opção de ações rápidas controla o menu, inclusive seu acesso por teclado.
 
+O gesto é acompanhado desde o pressionamento. Antes do limiar, `fakeRelease()` libera a captura do arraste. Durante um arraste, a extensão usa o caminho de cancelamento do DND do GNOME 48 e libera o grab modal. A opacidade, os overlays e a pausa local são restaurados imediatamente, mesmo quando o Shell entrega `drag-end` depois. Essa parte depende dos métodos internos `_cancelDrag` e `_ungrabEvents` do DND do GNOME 48. A atualização para outra versão do Shell exige conferir esses métodos. O teclado usa um ator de foco próprio, reativo e excluído do picking, para não capturar cliques sobre os aplicativos.
+
 ## Persistência e limpeza
 
 Chaves booleanas usam bindings do GSettings. Os seletores de tamanho, velocidade e frequência sincronizam alterações nos dois sentidos, inclusive quando outro processo modifica as preferências. As conexões de mudança e o sinal das configurações do Shell são desconectados ao desabilitar a extensão. A janela desconecta os seletores ao fechar. A política de movimento usa valores simples e pode ser reaproveitada por outra plataforma. O JSON portátil das integrações permanece separado.
@@ -18,4 +20,4 @@ As decisões de binding seguem [Gio.Settings](https://docs.gtk.org/gio/class.Set
 
 ## Verificação
 
-`./tests/run-all.sh` valida a política de movimento, a pausa durante uma ação e um alerta, callbacks antigos, limpeza, defaults e sincronização de dois objetos GSettings com um backend de memória. Os testes de interação cobrem o acesso por teclado com o mouse desabilitado. `git diff --check` verifica o patch. O [roteiro de desenvolvimento](../development.md#smoke-test-do-companion-autônomo) descreve a validação visual de controles, arraste, tela cheia e acessibilidade em uma sessão GNOME real.
+`./tests/run-all.sh` valida a política de movimento, a pausa durante uma ação e um alerta, callbacks antigos, limpeza, defaults e sincronização de dois objetos GSettings com um backend de memória. Os testes de interação cobrem o acesso por teclado com o mouse desabilitado e a liberação da captura antes e depois do início do arraste, incluindo callbacks tardios. `git diff --check` verifica o patch. A entrega de eventos de teclado e o grab do compositor requerem também QA numa sessão GNOME real. O [roteiro de desenvolvimento](../development.md#smoke-test-do-companion-autônomo) descreve a validação visual de controles, arraste, tela cheia e acessibilidade.
