@@ -265,6 +265,18 @@ export class PetStateMachine {
         };
     }
 
+    /** Return the next failure deadline and delay, or null when no timer is needed. */
+    getNextExpiry() {
+        let deadline = Infinity;
+        for (const task of this._tasks.values()) {
+            if (task.state === 'failed')
+                deadline = Math.min(deadline, task.receivedAt + FAILED_TASK_TTL_MS);
+        }
+        return Number.isFinite(deadline)
+            ? {deadline, delayMs: Math.max(0, Math.ceil(deadline - this._clock()))}
+            : null;
+    }
+
     _pruneStaleTasks(now) {
         for (const [key, task] of this._tasks) {
             if (task.state === 'failed' && now - task.receivedAt >= FAILED_TASK_TTL_MS)

@@ -131,4 +131,89 @@ shutdownClock.advance(100);
 shutdownBehavior.destroy();
 assert(shutdownClock.timers.size === 0,
     'destroying during an action callback cannot leave an action timer');
+
+// Agent states cancel the current action immediately. Only explicitly safe,
+// stationary actions can resume after a fresh idle interval.
+const recoveryClock = new FakeClock();
+const recoveryActions = [];
+const recovery = new BehaviorController(action => recoveryActions.push(action), {
+    schedule: recoveryClock.schedule,
+    cancel: recoveryClock.cancel,
+    now: () => recoveryClock.now,
+    random: () => 0,
+    minIdleMs: 100,
+    maxIdleMs: 100,
+    actions: [
+        {id: 'sit', animation: 'sitting', durationMs: 1000, weight: 1, cooldownMs: 5000,
+            resumeAfterAgent: true},
+        {id: 'walk', animation: 'walk-right', durationMs: 800, weight: 1, cooldownMs: 5000},
+    ],
+});
+assert(recovery.requestAction('sit'), 'a stationary action can start');
+const cancelledCompletion = [...recoveryClock.timers.values()][0].callback;
+recoveryClock.advance(250);
+recovery.setAgentState('working');
+assert(recoveryActions.at(-1) === null && recoveryClock.timers.size === 0,
+    'work immediately cancels the action and leaves no timer');
+recovery.setAgentState('thinking');
+recovery.setAgentState('approval_required');
+recovery.setAgentState('input_required');
+recovery.setAgentState('failed');
+recovery.setAgentState('unknown_future_state');
+assert(!recovery.requestAction('walk') && recoveryClock.timers.size === 0,
+    'all non-idle states, including unknown ones, block autonomy');
+recovery.setAgentState('idle');
+recoveryClock.advance(100);
+assert(recoveryActions.at(-1).id === 'sit' && recoveryActions.at(-1).durationMs === 750,
+    'a safe stationary action resumes for its remaining duration after an idle interval');
+cancelledCompletion();
+assert(recoveryActions.at(-1).id === 'sit' && recoveryClock.timers.size === 1,
+    'a dispatched callback from before interruption cannot end the resumed action');
+recoveryClock.advance(749);
+assert(recoveryActions.at(-1).id === 'sit', 'resumed action stays active for its remaining duration');
+recoveryClock.advance(1);
+assert(recoveryActions.at(-1) === null, 'resumed action ends at its original remaining duration');
+recovery.destroy();
+
+for (const interruption of ['pause', 'disable-action', 'disable-all', 'expiry', 'walking']) {
+    const clock = new FakeClock();
+    const seen = [];
+    const behavior = new BehaviorController(action => seen.push(action), {
+        schedule: clock.schedule,
+        cancel: clock.cancel,
+        now: () => clock.now,
+        random: () => 0,
+        minIdleMs: 100,
+        maxIdleMs: 100,
+        actions: [
+            {id: 'sit', animation: 'sitting', durationMs: 1000, weight: 1, cooldownMs: 120000,
+                resumeAfterAgent: true},
+            {id: 'walk', animation: 'walk-right', durationMs: 800, weight: 1, cooldownMs: 120000},
+        ],
+    });
+    behavior.requestAction(interruption === 'walking' ? 'walk' : 'sit');
+    clock.advance(250);
+    behavior.setAgentState('approval_required');
+    if (interruption === 'pause')
+        behavior.pause('drag');
+    if (interruption === 'disable-action')
+        behavior.setActionEnabled('sit', false);
+    if (interruption === 'disable-all') {
+        behavior.setEnabled(false);
+        behavior.setEnabled(true);
+    }
+    if (interruption === 'expiry')
+        clock.advance(60001);
+    behavior.setAgentState('idle');
+    if (interruption === 'pause')
+        behavior.resume('drag');
+    clock.advance(100);
+    assert(!seen.some(action => action?.id === 'sit' && action.durationMs === 750),
+        `${interruption} prevents an old stationary action from resuming`);
+    assert(!seen.some(action => action?.id === 'walk' && action.durationMs === 550),
+        'walking never resumes using a stale route');
+    behavior.destroy();
+    assert(clock.timers.size === 0, 'recovery leaves no timers on destruction');
+}
+
 print('PASS: autonomous action scheduling, priority interruption, cooldown, pause and cleanup');
