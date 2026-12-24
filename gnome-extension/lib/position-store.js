@@ -74,6 +74,55 @@ export function reconcileMonitorPosition(position, size, previous, monitors, get
     return {position: clampPosition(candidate, size, areas[monitors.indexOf(target)]), matched: Boolean(matched)};
 }
 
+/** Keeps a forced relocation separate from a position the pet actually moved to. */
+export class MonitorLayoutState {
+    constructor(monitors) {
+        this._monitors = snapshotMonitors(monitors);
+        this._returnPosition = null;
+        this._movementPending = false;
+    }
+
+    get hasPendingMovement() {
+        return this._movementPending;
+    }
+
+    get hasMonitors() {
+        return this._monitors.length > 0;
+    }
+
+    noteMovement(previous, next) {
+        if (previous.x === next.x && previous.y === next.y)
+            return;
+        this._returnPosition = null;
+        this._movementPending = true;
+    }
+
+    markSaved() {
+        this._returnPosition = null;
+        this._movementPending = false;
+    }
+
+    reconcile(position, size, monitors, getWorkAreaForMonitor = null) {
+        if (!monitors.length)
+            return null;
+        let result = reconcileMonitorPosition(position, size, this._monitors, monitors, getWorkAreaForMonitor);
+        if (this._returnPosition) {
+            const preferred = reconcileMonitorPosition(this._returnPosition.position, size,
+                this._returnPosition.monitors, monitors, getWorkAreaForMonitor);
+            if (preferred?.matched) {
+                result = preferred;
+                this._returnPosition = null;
+            }
+        } else if (this._monitors.length && result && !result.matched && !this._movementPending) {
+            this._returnPosition = {position: {...position}, monitors: this._monitors};
+        }
+
+        if (result)
+            this._monitors = snapshotMonitors(monitors);
+        return result?.position ?? null;
+    }
+}
+
 function findSavedMonitor(savedPosition, monitors, primaryMonitor) {
     if (!savedPosition.monitorGeometry)
         return monitors.find(item => item.index === savedPosition.monitorIndex) ?? primaryMonitor ?? monitors[0];

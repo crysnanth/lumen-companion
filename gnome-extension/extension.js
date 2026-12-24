@@ -21,9 +21,8 @@ import {
 import {
     getMonitorGeometryKey,
     getPositionPersistence,
-    reconcileMonitorPosition,
+    MonitorLayoutState,
     restoreStoredPosition,
-    snapshotMonitors,
 } from './lib/position-store.js';
 import {
     getLastEventSettingKey,
@@ -44,8 +43,7 @@ function clamp(value, minimum, maximum) {
 export default class LumenPetExtension extends Extension {
     enable() {
         this._shuttingDown = false;
-        this._monitorSnapshot = snapshotMonitors(Main.layoutManager.monitors);
-        this._returnPosition = null;
+        this._monitorLayout = new MonitorLayoutState(Main.layoutManager.monitors);
         this._hasUsableMonitor = true;
         this._shutdownSignalId = global.connect('shutdown', () => this._shutdown());
         this._settings = this.getSettings();
@@ -77,7 +75,10 @@ export default class LumenPetExtension extends Extension {
             },
             setPosition: (x, y) => {
                 const actor = getActorPosition({x, y}, this._getDisplaySize());
+                const [oldX, oldY] = this._pet.actor.get_position();
                 this._pet.setPosition(actor.x, actor.y);
+                const [newX, newY] = this._pet.actor.get_position();
+                this._monitorLayout.noteMovement({x: oldX, y: oldY}, {x: newX, y: newY});
             },
             getSize: () => getSpriteBounds(this._getDisplaySize()),
             getMonitors: () => Main.layoutManager.monitors,
@@ -179,6 +180,10 @@ export default class LumenPetExtension extends Extension {
                 this._reconcileMonitorLayout();
             } finally {
                 this._restoringMonitors = false;
+            }
+            if (this._hasUsableMonitor && this._monitorLayout.hasPendingMovement) {
+                const [x, y] = this._pet.actor.get_position();
+                this._persistPosition(x, y);
             }
             this._updateFullscreenBehavior();
         });
@@ -468,34 +473,19 @@ export default class LumenPetExtension extends Extension {
             return;
         }
 
-        if (!this._monitorSnapshot.length)
+        if (!this._monitorLayout.hasMonitors)
             this._restorePosition();
         const displaySize = this._getDisplaySize();
         const size = getSpriteBounds(displaySize);
         const [x, y] = this._pet.actor.get_position();
         const position = getSpritePosition({x, y}, displaySize);
         const workArea = index => Main.layoutManager.getWorkAreaForMonitor(index);
-        let result = reconcileMonitorPosition(position, size, this._monitorSnapshot, monitors, workArea);
-
-        // A temporarily disconnected display can return before the user moves
-        // the pet. Restore that position when the original monitor is found.
-        if (this._returnPosition) {
-            const preferred = reconcileMonitorPosition(this._returnPosition.position, size,
-                this._returnPosition.monitors, monitors, workArea);
-            if (preferred?.matched) {
-                result = preferred;
-                this._returnPosition = null;
-            }
-        } else if (this._monitorSnapshot.length && result && !result.matched) {
-            this._returnPosition = {position, monitors: this._monitorSnapshot};
-        }
-
+        const result = this._monitorLayout.reconcile(position, size, monitors, workArea);
         this._hasUsableMonitor = Boolean(result);
         if (!result)
             return;
-        const actor = getActorPosition(result.position, displaySize);
+        const actor = getActorPosition(result, displaySize);
         this._pet.setPosition(actor.x, actor.y);
-        this._monitorSnapshot = snapshotMonitors(monitors);
     }
 
     _restorePosition() {
@@ -528,7 +518,6 @@ export default class LumenPetExtension extends Extension {
         if (!this._settings || !Main.layoutManager.monitors.length || !this._pet)
             return;
 
-        this._returnPosition = null;
         const monitors = Main.layoutManager.monitors;
         const displaySize = this._getDisplaySize();
         const saved = normalizeSpritePositionForSave({x, y}, displaySize, this._pet.spriteState, monitors);
@@ -540,19 +529,21 @@ export default class LumenPetExtension extends Extension {
         }
 
         this._writePosition(saved);
+        this._monitorLayout.markSaved();
         this._updateFullscreenBehavior();
     }
 
     _persistPosition(x, y) {
-        if (!this._settings || !Main.layoutManager.monitors.length || !this._pet || this._restoringMonitors)
+        if (!this._settings || !Main.layoutManager.monitors.length || !this._pet || this._restoringMonitors ||
+            !this._monitorLayout.hasPendingMovement)
             return;
-        this._returnPosition = null;
         const displaySize = this._getDisplaySize();
         const saved = getPositionPersistence(getSpritePosition({x, y}, displaySize),
             getSpriteBounds(displaySize), Main.layoutManager.monitors);
         if (!saved)
             return;
         this._writePosition(saved);
+        this._monitorLayout.markSaved();
     }
 
     _writePosition(saved) {

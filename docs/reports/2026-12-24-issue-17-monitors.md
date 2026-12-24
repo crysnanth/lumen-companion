@@ -10,13 +10,15 @@ Uma borda só permite travessia quando os monitores são contíguos, há espaço
 
 O sinal `monitors-changed` interrompe a ação atual e reconcilia a posição **ao vivo** com o novo layout. O Shell substitui seus objetos de monitor antes de emitir o sinal, por isso a extensão conserva uma cópia da geometria anterior. A reconciliação preserva a posição relativa de um monitor identificado pela geometria, tamanho único ou índice com sobreposição. Uma posição que ainda está coberta por monitores e áreas úteis pode permanecer sobre uma borda compartilhada.
 
-Quando o monitor desaparece, o mascote é colocado em uma área útil disponível. A posição anterior pode ser recuperada se o monitor voltar antes de uma nova movimentação gravada. Se não houver monitores ou nenhum comportar o sprite, a apresentação é ocultada até existir uma área utilizável. Mudanças de layout não sobrescrevem a preferência salva durante essa recuperação.
+Quando o monitor desaparece, o mascote é colocado em uma área útil disponível. A posição anterior pode ser recuperada se o monitor voltar antes de um novo movimento real. Um passo de caminhada invalida esse retorno. Se uma mudança de layout interromper a caminhada após algum movimento, a extensão grava a posição ao vivo já reconciliada. Sem movimento, a colocação forçada pela remoção não sobrescreve a preferência salva. Se não houver monitores ou nenhum comportar o sprite, a apresentação é ocultada até existir uma área utilizável. Uma gravação pendente aguarda uma área utilizável.
 
 Os alvos de clique são limitados às partes cobertas pelos monitores ativos. Durante o arraste, cada monitor recebe seu próprio alvo de soltura, removido ao terminar ou cancelar. Uma lacuna entre monitores não recebe uma região retangular de entrada.
 
 ## Verificação
 
 `./tests/run-all.sh` e `git diff --check` passaram. Os testes cobrem travessia lateral e vertical nos dois sentidos, origens negativas, dimensões e escalas diferentes, alinhamento gradual de telas deslocadas, limites por passo e reservas na borda. Também cobrem reindexação, mudança de tamanho, desconexão, reconexão, ausência de área utilizável e recorte de bandas interativas em lacunas.
+
+Os testes de estado de layout cobrem a sequência desconexão, caminhada e reconexão, além da interrupção com restauração da posição gravada. Uma mudança sem movimento preserva a preferência original.
 
 A identificação usa a geometria disponível no Shell. Monitores de mesmo tamanho trocados de posição ou substituídos podem ser ambíguos. A extensão escolhe uma posição segura nesses casos. A validação visual e de hotplug do candidato em uma sessão GNOME ainda é necessária. O roteiro para repetir os cenários está no [guia de desenvolvimento](../development.md#smoke-test-do-companion-autônomo).
 

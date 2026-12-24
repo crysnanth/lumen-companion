@@ -2,6 +2,7 @@ import {
     clipRectangleToMonitors,
     getPositionPersistence,
     getMonitorGeometryKey,
+    MonitorLayoutState,
     normalizePositionForSave,
     reconcileMonitorPosition,
     restoreStoredPosition,
@@ -109,5 +110,46 @@ assert(clippedBand.x === 1000 - 20 && clippedBand.width === 20,
     'a band crossing a physical gap is restricted to its largest visible part');
 const outsideBand = clipRectangleToMonitors({x: 1800, y: 900, width: 10, height: 10}, previous);
 assert(outsideBand === null, 'a band entirely outside active displays is not clickable');
+
+const forced = new MonitorLayoutState([logicalLeft, logicalRight]);
+const fallback = forced.reconcile(live, sprite, [logicalLeft]);
+assert(fallback.x === 840 && !forced.hasPendingMovement, 'forced relocation does not replace the preference');
+forced.noteMovement(fallback, {...fallback});
+assert(!forced.hasPendingMovement, 'a no-op movement does not invalidate the preferred position');
+const returned = forced.reconcile(fallback, sprite, [logicalLeft, logicalRight]);
+assert(returned.x === 1200 && returned.y === 200, 'reconnection restores the preference if the pet stayed still');
+
+const walked = new MonitorLayoutState([logicalLeft, logicalRight]);
+const afterRemoval = walked.reconcile(live, sprite, [logicalLeft]);
+const walkedPosition = {x: 810, y: 200};
+walked.noteMovement(afterRemoval, walkedPosition);
+const afterReconnect = walked.reconcile(walkedPosition, sprite, [logicalLeft, logicalRight]);
+assert(walked.hasPendingMovement && afterReconnect.x === 810 && afterReconnect.y === 200,
+    'reconnecting during a walk preserves the live position instead of teleporting to the old monitor');
+const walkedSaved = getPositionPersistence(afterReconnect, sprite, [logicalLeft, logicalRight]);
+walked.markSaved();
+const walkedRestored = restoreStoredPosition({monitorIndex: walkedSaved.monitor.index,
+    monitorGeometry: getMonitorGeometryKey(walkedSaved.monitor), x: walkedSaved.x, y: walkedSaved.y},
+sprite, [logicalLeft, logicalRight]);
+assert(!walked.hasPendingMovement && walkedRestored.x === 810 && walkedRestored.y === 200,
+    'a layout interruption saves the reconciled walking position for the next startup');
+
+const removedDuringWalk = new MonitorLayoutState([logicalLeft, logicalRight]);
+const lastWalk = {x: 1230, y: 200};
+removedDuringWalk.noteMovement(live, lastWalk);
+assert(removedDuringWalk.reconcile(lastWalk, sprite, []) === null && removedDuringWalk.hasPendingMovement,
+    'movement remains pending while no display is available');
+const repaired = removedDuringWalk.reconcile(lastWalk, sprite, [logicalLeft]);
+assert(repaired.x === 840 && removedDuringWalk.hasPendingMovement,
+    'a removed display reconciles the live walking position before saving');
+const repairedSaved = getPositionPersistence(repaired, sprite, [logicalLeft]);
+removedDuringWalk.markSaved();
+const repairedRestored = restoreStoredPosition({monitorIndex: repairedSaved.monitor.index,
+    monitorGeometry: getMonitorGeometryKey(repairedSaved.monitor), x: repairedSaved.x, y: repairedSaved.y},
+sprite, [logicalLeft]);
+assert(repairedRestored.x === 840 && repairedRestored.y === 200,
+    'a restart after interruption restores the reconciled position');
+const afterSavedReconnect = removedDuringWalk.reconcile(repaired, sprite, [logicalLeft, logicalRight]);
+assert(afterSavedReconnect.x === 840, 'a saved movement cannot later restore the displaced position');
 
 print('PASS: position persistence preserves cross-monitor coordinates and detects invalid centers');
