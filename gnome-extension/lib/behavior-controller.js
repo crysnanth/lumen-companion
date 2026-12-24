@@ -7,7 +7,7 @@ export const AUTONOMOUS_ACTIONS = Object.freeze([
     {id: 'sit', animation: 'sitting', durationMs: 5000, weight: 2, cooldownMs: 24000},
     {id: 'stretch', animation: 'stretching', durationMs: 2600, weight: 2, cooldownMs: 30000},
     {id: 'wave', animation: 'waving', durationMs: 1800, weight: 1, cooldownMs: 45000},
-    {id: 'sleep', animation: 'sleeping-cozy', durationMs: 9000, weight: 1, cooldownMs: 60000},
+    {id: 'sleep', animation: 'sleeping-cozy', durationMs: 18000, weight: 1, cooldownMs: 60000},
 ]);
 
 const URGENT_STATES = new Set(['approval_required', 'input_required', 'failed']);
@@ -136,6 +136,24 @@ export class BehaviorController {
         return true;
     }
 
+    // Hover lasts for the pointer's stay over the pet and never interrupts a
+    // deliberate action or an agent's state.
+    setHovered(hovered) {
+        if (!hovered) {
+            if (this._activeAction?.id === 'hover') {
+                this._clearTimer();
+                this._finishAction();
+                this._scheduleNext();
+            }
+            return;
+        }
+        if (!this._canAct(true) || this._activeAction)
+            return;
+        this._clearTimer();
+        this._activeAction = {id: 'hover', animation: 'looking'};
+        this._onAction?.(this._activeAction);
+    }
+
     destroy() {
         if (this._destroyed)
             return;
@@ -184,6 +202,8 @@ export class BehaviorController {
         this._activeAction = action;
         this._cooldowns.set(action.id, this._now() + action.cooldownMs);
         this._onAction?.(action);
+        if (this._destroyed || this._activeAction !== action)
+            return;
         this._timer = this._schedule(() => {
             this._timer = 0;
             this._finishAction();

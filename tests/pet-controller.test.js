@@ -90,4 +90,13 @@ assert(expiryResult.changed && expiryController.getSnapshot().state === 'idle',
 assert(expiryCalls.some(call => call[0] === 'panel' && call[1] === 'idle') && expiryCalls.at(-1)[0] === 'hide',
     'stale failure expiration refreshes the panel and hides the persistent alert');
 
+controller.start();
+controller.destroy();
+controller.destroy();
+const callsAfterDestroy = calls.length;
+controller.start();
+controller.handleEvent({...event, task_id: 'late', timestamp: '2026-10-24T12:00:05Z'});
+assert(controller.refreshStaleTasks() === null && calls.length === callsAfterDestroy &&
+    controller._staleCheckId === 0, 'destroyed controllers cannot update a disposed view or restart timers');
+
 print('PASS: controller reconciles removed sources and clears stale alerts from the view');

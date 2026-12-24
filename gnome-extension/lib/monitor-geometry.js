@@ -23,6 +23,16 @@ export function clampPosition(position, size, area) {
     };
 }
 
+export function getMonitorBounds(monitors) {
+    if (!monitors.length)
+        return null;
+    const x = Math.min(...monitors.map(monitor => monitor.x));
+    const y = Math.min(...monitors.map(monitor => monitor.y));
+    const right = Math.max(...monitors.map(monitor => monitor.x + monitor.width));
+    const bottom = Math.max(...monitors.map(monitor => monitor.y + monitor.height));
+    return {x, y, width: right - x, height: bottom - y};
+}
+
 export function findMonitorForPet(position, size, monitors) {
     const centerX = position.x + size.width / 2;
     const centerY = position.y + size.height / 2;

@@ -59,6 +59,44 @@ walker.stop();
 assert(stops === 2 && clock.timers.size === 0, 'manual cancellation releases timer and persists final position');
 walker.destroy();
 
+let edgePosition = {x: -800, y: -40};
+const edgeWalker = new AutonomousWalker({
+    getPosition: () => edgePosition,
+    setPosition: (x, y) => edgePosition = {x, y},
+    getSize: () => ({width: 160, height: 160}),
+    getMonitors: () => [monitor],
+    schedule: clock.schedule,
+    cancel: clock.cancel,
+    now: () => clock.now,
+});
+edgeWalker.start({durationMs: 300, direction: 'right'});
+assert(edgePosition.y === 12 && edgePosition.x === -800,
+    'walking fits stable bounds on the perpendicular axis after manual edge placement');
+edgeWalker.destroy();
+
+const shutdownClock = new FakeClock();
+let shutdownPosition = {x: -800, y: 180};
+let shutdownWalker;
+shutdownWalker = new AutonomousWalker({
+    getPosition: () => shutdownPosition,
+    setPosition: (x, y) => {
+        shutdownPosition = {x, y};
+        shutdownWalker.destroy();
+    },
+    getSize: () => ({width: 160, height: 160}),
+    getMonitors: () => [monitor],
+    schedule: shutdownClock.schedule,
+    cancel: shutdownClock.cancel,
+    now: () => shutdownClock.now,
+});
+shutdownWalker.start({durationMs: 1000, direction: 'right'});
+const dispatchedStep = [...shutdownClock.timers.values()][0].callback;
+shutdownClock.advance(60);
+dispatchedStep();
+shutdownWalker.destroy();
+assert(shutdownClock.timers.size === 0 && !shutdownWalker.start(),
+    'destroying during a walking step prevents rescheduling and stale callbacks');
+
 const upper = {index: 1, x: -800, y: -800, width: 800, height: 800};
 let upperPosition = {x: -500, y: 120};
 const verticalWalker = new AutonomousWalker({

@@ -41,6 +41,7 @@ export class AutonomousWalker {
         this._roamAll = true;
         this._monitor = null;
         this._destroyed = false;
+        this._generation = 0;
     }
 
     start({durationMs = 6000, speed = DEFAULT_SPEED, roamAll = true, direction = null} = {}) {
@@ -49,6 +50,7 @@ export class AutonomousWalker {
         const monitors = this._getMonitors();
         if (!monitors.length)
             return false;
+        const generation = ++this._generation;
         this._speed = speed;
         this._roamAll = roamAll;
         this._monitor = findMonitorForPet(this._getPosition(), this._getSize(), monitors);
@@ -58,9 +60,25 @@ export class AutonomousWalker {
             : [];
         const choices = available.length ? available : ['left', 'right'];
         this._direction = direction ?? choices[Math.floor(this._random() * choices.length)];
+        // A manually placed pose can have transparent margins outside the
+        // screen. Walking uses the stable bounds, so constrain the axis
+        // perpendicular to travel before the first step. The travel axis may
+        // already span a monitor seam and must remain continuous.
+        const area = getWorkArea(this._monitor,
+            this._getWorkAreaForMonitor?.(this._monitor.index) ?? null, 12);
+        const position = this._getPosition();
+        const bounded = clampPosition(position, this._getSize(), area);
+        const horizontal = this._direction === 'left' || this._direction === 'right';
+        const start = horizontal ? {x: position.x, y: bounded.y} : {x: bounded.x, y: position.y};
+        if (start.x !== position.x || start.y !== position.y)
+            this._setPosition(start.x, start.y);
+        if (this._destroyed || generation !== this._generation)
+            return false;
         this._onDirectionChanged?.(this._direction);
+        if (this._destroyed || generation !== this._generation)
+            return false;
         this._deadline = this._now() + durationMs;
-        this._sourceId = this._schedule(() => this._step(), STEP_MS);
+        this._sourceId = this._schedule(() => this._step(generation), STEP_MS);
         return true;
     }
 
@@ -69,6 +87,7 @@ export class AutonomousWalker {
     }
 
     stop() {
+        this._generation++;
         const wasActive = Boolean(this._sourceId);
         if (this._sourceId) {
             this._cancel(this._sourceId);
@@ -80,15 +99,20 @@ export class AutonomousWalker {
     }
 
     destroy() {
-        this.stop();
+        if (this._destroyed)
+            return;
         this._destroyed = true;
+        this.stop();
+        this._onStopped = null;
+        this._onDirectionChanged = null;
     }
 
-    _step() {
-        if (this._destroyed)
+    _step(generation) {
+        if (this._destroyed || generation !== this._generation)
             return GLib.SOURCE_REMOVE;
         if (this._now() >= this._deadline) {
             this._sourceId = 0;
+            this._generation++;
             this._deadline = 0;
             this._onStopped?.();
             return GLib.SOURCE_REMOVE;
@@ -97,6 +121,7 @@ export class AutonomousWalker {
         const monitors = this._getMonitors();
         if (!monitors.length) {
             this._sourceId = 0;
+            this._generation++;
             this._onStopped?.();
             return GLib.SOURCE_REMOVE;
         }
@@ -130,6 +155,8 @@ export class AutonomousWalker {
                 const nextX = horizontal ? next : position.x;
                 const nextY = horizontal ? position.y : next;
                 this._setPosition(nextX, nextY);
+                if (this._destroyed || generation !== this._generation)
+                    return GLib.SOURCE_REMOVE;
                 if ((this._direction === 'right' && nextX >= adjacent.x) ||
                     (this._direction === 'left' && nextX + size.width <= adjacent.x + adjacent.width) ||
                     (this._direction === 'down' && nextY >= adjacent.y) ||
@@ -143,6 +170,8 @@ export class AutonomousWalker {
                     this._direction === 'right' ? 'left' :
                         this._direction === 'up' ? 'down' : 'up';
                 this._onDirectionChanged?.(this._direction);
+                if (this._destroyed || generation !== this._generation)
+                    return GLib.SOURCE_REMOVE;
                 const nextX = horizontal ? (this._direction === 'left' || this._direction === 'right' ? next : position.x) : position.x;
                 const nextY = horizontal ? position.y : next;
                 const clamped = clampPosition({x: nextX, y: nextY}, size, workArea);
@@ -151,7 +180,9 @@ export class AutonomousWalker {
         } else {
             this._setPosition(horizontal ? next : position.x, horizontal ? position.y : next);
         }
-        this._sourceId = this._schedule(() => this._step(), STEP_MS);
+        if (this._destroyed || generation !== this._generation)
+            return GLib.SOURCE_REMOVE;
+        this._sourceId = this._schedule(() => this._step(generation), STEP_MS);
         return GLib.SOURCE_REMOVE;
     }
 }

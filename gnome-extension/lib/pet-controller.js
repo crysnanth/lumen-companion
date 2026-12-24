@@ -16,22 +16,27 @@ export class PetController {
         this._stateMachine = stateMachine;
         this._behavior = behaviorController;
         this._staleCheckId = 0;
+        this._destroyed = false;
     }
 
     start() {
-        if (this._staleCheckId)
+        if (this._destroyed || this._staleCheckId)
             return;
 
         this._staleCheckId = GLib.timeout_add_seconds(
             GLib.PRIORITY_DEFAULT,
             STALE_CHECK_INTERVAL_SECONDS,
             () => {
+                if (this._destroyed)
+                    return GLib.SOURCE_REMOVE;
                 this.refreshStaleTasks();
-                return GLib.SOURCE_CONTINUE;
+                return this._destroyed ? GLib.SOURCE_REMOVE : GLib.SOURCE_CONTINUE;
             });
     }
 
     refreshStaleTasks(now) {
+        if (this._destroyed)
+            return null;
         const result = this._stateMachine.expireStale(now);
         if (result.changed)
             this._render(result);
@@ -41,10 +46,15 @@ export class PetController {
     }
 
     destroy() {
+        if (this._destroyed)
+            return;
+        this._destroyed = true;
         if (this._staleCheckId) {
             GLib.Source.remove(this._staleCheckId);
             this._staleCheckId = 0;
         }
+        this._view = null;
+        this._behavior = null;
     }
 
     handleEvent(event) {
@@ -70,9 +80,12 @@ export class PetController {
     }
 
     _render(result) {
+        if (this._destroyed)
+            return;
+        const view = this._view;
         const snapshot = this._stateMachine.getSnapshot();
-        this._view.updatePanel(snapshot);
-        this._view.setState(result.state, result.resumeState);
+        view.updatePanel(snapshot);
+        view.setState(result.state, result.resumeState);
         if (NOTIFICATION_STATES.has(result.state)) {
             const source = result.source ?? snapshot.source;
             const sourceName = source === 'codex_cli' ? 'Codex CLI' :
@@ -85,9 +98,9 @@ export class PetController {
             let metadata = '';
             if (sessionId)
                 metadata = attentionNeeded ? `Sessão ${sessionId} · responda no app original.` : `Sessão ${sessionId}`;
-            this._view.showMessage(title, result.message, result.persistent, [], metadata);
+            view.showMessage(title, result.message, result.persistent, [], metadata);
         } else {
-            this._view.hideMessage();
+            view.hideMessage();
         }
     }
 }

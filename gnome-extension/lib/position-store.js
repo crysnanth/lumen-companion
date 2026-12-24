@@ -2,6 +2,25 @@ function clamp(value, minimum, maximum) {
     return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
 }
 
+export function getMonitorGeometryKey(monitor) {
+    return [monitor.x, monitor.y, monitor.width, monitor.height].join(',');
+}
+
+function findSavedMonitor(savedPosition, monitors, primaryMonitor) {
+    if (!savedPosition.monitorGeometry)
+        return monitors.find(item => item.index === savedPosition.monitorIndex) ?? primaryMonitor ?? monitors[0];
+
+    const exact = monitors.find(item => getMonitorGeometryKey(item) === savedPosition.monitorGeometry);
+    if (exact)
+        return exact;
+
+    // A display can be reindexed or moved after a session restart. A unique
+    // matching size is a useful fallback; ambiguous layouts use the primary.
+    const [, , width, height] = savedPosition.monitorGeometry.split(',').map(Number);
+    const sameSize = monitors.filter(item => item.width === width && item.height === height);
+    return (sameSize.length === 1 ? sameSize[0] : null) ?? primaryMonitor ?? monitors[0];
+}
+
 export function isPositionCoveredByMonitors(position, size, monitors) {
     if (!monitors.length || size.width <= 0 || size.height <= 0)
         return false;
@@ -88,19 +107,22 @@ export function normalizePositionForSave(position, size, monitors) {
     };
 }
 
-export function restoreStoredPosition(savedPosition, size, monitors, primaryMonitor = null) {
+export function restoreStoredPosition(savedPosition, size, monitors, primaryMonitor = null, poseOffset = null) {
     if (!monitors.length)
         return null;
-    const monitor = monitors.find(item => item.index === savedPosition.monitorIndex) ??
-        primaryMonitor ?? monitors[0];
+    const monitor = findSavedMonitor(savedPosition, monitors, primaryMonitor);
     const position = {x: monitor.x + savedPosition.x, y: monitor.y + savedPosition.y};
-    if (isPositionCoveredByMonitors(position, size, monitors))
+    // Saved coordinates use the stable sprite origin. The currently displayed
+    // pose may have transparent margins around that origin.
+    const offset = poseOffset ?? {x: 0, y: 0, ...size};
+    const visiblePosition = {x: position.x + offset.x, y: position.y + offset.y};
+    if (isPositionCoveredByMonitors(visiblePosition, offset, monitors))
         return {monitor, ...position, wasClamped: false};
 
     return {
         monitor,
-        x: clamp(position.x, monitor.x, monitor.x + monitor.width - size.width),
-        y: clamp(position.y, monitor.y, monitor.y + monitor.height - size.height),
+        x: clamp(visiblePosition.x, monitor.x, monitor.x + monitor.width - offset.width) - offset.x,
+        y: clamp(visiblePosition.y, monitor.y, monitor.y + monitor.height - offset.height) - offset.y,
         wasClamped: true,
     };
 }
