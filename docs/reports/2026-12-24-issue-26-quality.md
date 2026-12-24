@@ -4,7 +4,7 @@ A issue [#26](https://github.com/crysnanth/lumen-companion/issues/26) reúne ver
 
 ## Testes automatizados
 
-`./tests/run-all.sh` executou 34 arquivos GJS, a validação estrita do schema e sete testes Python do coletor e das cores. `git diff --check` passou. Os testes de geometria, gestos, sprites, estado, comportamento e preferências existentes são executados junto com `tests/companion-quality.test.js`.
+`./tests/run-all.sh` executou 34 arquivos GJS, a validação estrita do schema e oito testes Python do coletor e das cores. `git diff --check` passou. Os testes de geometria, gestos, sprites, estado, comportamento e preferências existentes são executados junto com `tests/companion-quality.test.js`.
 
 O novo teste integra o caminhante, o controlador de comportamento, a máquina de estados e a apresentação simulada. Ele verifica a travessia de uma borda entre monitores, a interrupção por aviso de agente, a resolução independente de sessões concorrentes, a pausa e a retomada, a política de tela cheia, a posição do balão e as escolhas locais permitidas. O relógio controlado permite verificar que não restam fontes após interrupção e destruição. Os testes de geometria e layout existentes incluem origens negativas, escalas lógicas diferentes, monitor removido e reconectado, limites por passo e mudança de tamanho durante a desconexão.
 
@@ -35,37 +35,35 @@ Esse cálculo verifica as cores declaradas e as hipóteses de composição. O fo
 
 ## Medições no GNOME
 
-As coletas abaixo usaram a versão anterior do coletor, que omitia a latência da primeira leitura de PSS na duração de CPU. Os valores são indicativos e não permitem correção retroativa exata. Uma nova coleta com a janela corrigida está em andamento.
-
-O laboratório executou Debian 13.8, GNOME Shell 48.7 headless/Wayland, com monitores virtuais de 800 × 600 e 1024 × 768, sem aplicativos de usuário. Foram feitas duas repetições de 15 segundos por cenário, com intervalo de amostragem de dois segundos. A revisão `2875a4f` precede a issue #25 e `a2a66e8` contém a implementação dela. Cada revisão usou um processo novo do Shell, mantido entre os cenários e as duas repetições. O cenário de múltiplas tarefas começou com sete e terminou com treze sessões.
+O laboratório executou Debian 13.8, GNOME Shell 48.7 headless/Wayland, com monitores virtuais de 800 × 600 e 1024 × 768, sem aplicativos de usuário. Após 15 segundos de aquecimento inicial, foram feitas duas repetições de 15 segundos por cenário, com intervalo de amostragem de dois segundos. A revisão `2875a4f` precede a issue #25 e `a2a66e8` contém a implementação dela. Cada revisão usou um processo novo do Shell, mantido entre os cenários e as duas repetições. O cenário de múltiplas tarefas começou com sete e terminou com treze sessões.
 
 As amostras sanitizadas estão em [measurements.json](assets/issue-26/measurements.json). Elas preservam os tempos, ticks relativos e RSS sem publicar identificadores de processo. Para cada revisão, a tabela mostra a primeira e a segunda repetição. A CPU é relativa a um núcleo e a PSS é medida nas extremidades.
 
 | Revisão | Cenário | CPU, rep. 1 / 2 | RSS mediana, rep. 1 / 2 (KiB) | PSS início → fim, rep. 1 / 2 (KiB) |
 | --- | --- | --- | --- | --- |
-| `2875a4f` | Desabilitada, início | 0.333% / 0.067% | 225460 / 145948 | 183218 → 184107 / 113180 → 114562 |
-| `2875a4f` | Repouso | 0.800% / 0.133% | 225596 / 146528 | 183995 → 181460 / 115055 → 115043 |
-| `2875a4f` | Caminhada | 3.400% / 2.533% | 223272 / 146844 | 181547 → 181483 / 115093 → 115433 |
-| `2875a4f` | Balão aberto | 0.800% / 0.600% | 195872 / 152344 | 181162 → 127069 / 120850 → 120730 |
-| `2875a4f` | Múltiplas tarefas | 1.200% / 0.667% | 146160 / 152444 | 121418 → 114494 / 120883 → 120759 |
-| `2875a4f` | Desabilitada, fim | 0.133% / 0.067% | 146092 / 152316 | 114854 → 114424 / 118716 → 120657 |
-| `a2a66e8` | Desabilitada, início | 0.067% / 0.133% | 162756 / 163920 | 128337 → 130520 / 129411 → 131625 |
-| `a2a66e8` | Repouso | 0.200% / 0.467% | 163196 / 150828 | 131096 → 131023 / 131815 → 124971 |
-| `a2a66e8` | Caminhada | 3.067% / 6.933% | 163776 / 145908 | 130989 → 131550 / 124384 → 121106 |
-| `a2a66e8` | Balão aberto | 0.667% / 0.933% | 163860 / 149072 | 131750 → 131517 / 125130 → 124031 |
-| `a2a66e8` | Múltiplas tarefas | 0.800% / 1.800% | 163992 / 133700 | 131712 → 131593 / 120093 → 119312 |
-| `a2a66e8` | Desabilitada, fim | 0.067% / 0.333% | 163896 / 130964 | 131840 → 131555 / 117630 → 114876 |
+| `2875a4f` | Desabilitada, início | 0,333% / 0,067% | 224260 / 223916 | 176429 → 178807 / 176280 → 178867 |
+| `2875a4f` | Repouso | 0,200% / 0,133% | 224580 / 224032 | 179117 → 179383 / 179060 → 179012 |
+| `2875a4f` | Caminhada | 2,867% / 2,933% | 223912 / 224088 | 179402 → 178285 / 179120 → 179146 |
+| `2875a4f` | Balão aberto | 0,667% / 0,733% | 224048 / 224420 | 178532 → 178895 / 179582 → 179358 |
+| `2875a4f` | Múltiplas tarefas | 0,800% / 0,800% | 224100 / 224412 | 179018 → 179106 / 179518 → 179410 |
+| `2875a4f` | Desabilitada, fim | 0,067% / 0,067% | 223892 / 224300 | 176583 → 178913 / 179583 → 179339 |
+| `a2a66e8` | Desabilitada, início | 0,333% / 0,067% | 224996 / 224436 | 177105 → 179620 / 177094 → 179664 |
+| `a2a66e8` | Repouso | 0,200% / 0,200% | 225160 / 224536 | 179725 → 179785 / 179865 → 179777 |
+| `a2a66e8` | Caminhada | 2,933% / 2,733% | 225256 / 224684 | 180077 → 179592 / 179777 → 180027 |
+| `a2a66e8` | Balão aberto | 0,733% / 0,733% | 224788 / 225060 | 180111 → 179737 / 180405 → 178909 |
+| `a2a66e8` | Múltiplas tarefas | 0,867% / 0,733% | 224636 / 223816 | 179772 → 179856 / 179022 → 178998 |
+| `a2a66e8` | Desabilitada, fim | 0,200% / 0,133% | 224524 / 223724 | 177173 → 179731 / 176477 → 178963 |
 
-O processo recém-iniciado apresentou valores de memória maiores e uma queda acentuada durante a coleta. A coleta de lixo, o aquecimento e a atividade do Shell interferem na comparação entre revisões. A caminhada também variou entre as repetições. Os números não demonstram uma regressão ou uma economia incremental atribuível ao Lúmen. Na revisão anterior, a chave `movement-paused` ainda não existia, e o roteiro registrou esse aviso ao tentar defini-la. A caminhada e os demais estados foram conferidos durante a coleta.
+A coleta de lixo, o aquecimento e a atividade do Shell interferem na comparação entre revisões. Os números incluem todo o processo e não demonstram uma regressão ou economia incremental atribuível ao Lúmen. A preferência `movement-paused` ainda não existia na revisão anterior. A caminhada e os demais estados foram conferidos durante a coleta.
 
 Uma coleta adicional de 30 segundos de caminhada usou um processo separado por revisão, após 15 segundos de aquecimento. Os dois monitores e as configurações eram iguais, com mouse desligado, caminhada restrita ao monitor atual e animações ligadas. Os registros `walk-warmed` estão no mesmo arquivo JSON.
 
 | Revisão | CPU de um núcleo | RSS mediana (KiB) | PSS início → fim (KiB) |
 | --- | --- | --- | --- |
-| `2875a4f` | 2,400% | 223380 | 184347 → 184676 |
-| `a2a66e8` | 2,633% | 223482 | 185062 → 183852 |
+| `2875a4f` | 2,800% | 224504 | 179459 → 179591 |
+| `a2a66e8` | 2,833% | 223894 | 179097 → 179121 |
 
-Essa amostra adicional contém uma observação por revisão. A diferença de 0,233 ponto percentual de CPU abrange o Shell inteiro e é insuficiente para atribuição causal.
+Essa amostra adicional contém uma observação por revisão. A diferença de 0,033 ponto percentual de CPU abrange o Shell inteiro e é insuficiente para atribuição causal.
 
 ## QA integrado no GNOME
 
