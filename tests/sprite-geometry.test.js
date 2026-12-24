@@ -1,6 +1,6 @@
 import GdkPixbuf from 'gi://GdkPixbuf';
 
-import {ANIMATION_MANIFEST} from '../gnome-extension/lib/animation-manifest.js';
+import {ANIMATION_MANIFEST, getFrameDefinition} from '../gnome-extension/lib/animation-manifest.js';
 import {
     containsSpritePoint,
     getActorPosition,
@@ -54,7 +54,11 @@ for (const animation of ANIMATION_MANIFEST) {
     let visibleTop = 64;
     let visibleRight = 0;
     let visibleBottom = 0;
-    for (const file of new Set(animation.files)) {
+    const sources = animation.files.map((_file, index) => getFrameDefinition(animation, index));
+    for (const file of animation.fallbackFiles)
+        sources.push({file, mirrorX: false});
+    const uniqueSources = new Map(sources.map(source => [`${source.file}:${source.mirrorX}`, source]));
+    for (const {file, mirrorX} of uniqueSources.values()) {
         const pixbuf = GdkPixbuf.Pixbuf.new_from_file(`gnome-extension/assets/sprites/${file}`);
         const pixels = pixbuf.get_pixels();
         const stride = pixbuf.rowstride;
@@ -63,7 +67,8 @@ for (const animation of ANIMATION_MANIFEST) {
             const rectangles = getSpriteHitboxes(animation.id, size);
             for (let y = 0; y < pixbuf.height; y++) {
                 for (let x = 0; x < pixbuf.width; x++) {
-                    if (pixels[y * stride + x * channels + 3] < 64)
+                    const sourceX = mirrorX ? pixbuf.width - 1 - x : x;
+                    if (pixels[y * stride + sourceX * channels + 3] < 64)
                         continue;
                     visibleLeft = Math.min(visibleLeft, x);
                     visibleTop = Math.min(visibleTop, y);

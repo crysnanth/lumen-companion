@@ -11,13 +11,16 @@ export class AnimationController {
         this._cancel = cancel;
         this._destroyed = false;
         this._generation = 0;
+        const ids = new Set();
         for (const animation of manifest) {
-            if (typeof animation.id !== 'string' || !Array.isArray(animation.files) ||
+            if (typeof animation.id !== 'string' || ids.has(animation.id) || !Array.isArray(animation.files) ||
                 animation.files.length === 0 || !Array.isArray(animation.delays) ||
                 animation.delays.length !== animation.files.length ||
                 animation.delays.some(delay => !Number.isFinite(delay) || delay < 1) ||
+                (animation.mirrorX?.length && animation.mirrorX.length !== animation.files.length) ||
                 typeof animation.loop !== 'boolean')
                 throw new TypeError(`Invalid animation manifest entry: ${animation.id}`);
+            ids.add(animation.id);
         }
         this._animations = new Map(manifest.map(animation => [animation.id, animation]));
         this._state = null;
@@ -35,7 +38,7 @@ export class AnimationController {
         if (value === this._walkSpeed)
             return;
         this._walkSpeed = value;
-        if (this._state?.startsWith('walk-')) {
+        if (this._animations.get(this._state)?.speedScaled) {
             this._removeSource();
             this._scheduleNextFrame();
         }
@@ -43,7 +46,7 @@ export class AnimationController {
 
     _frameDelay(animation, step) {
         const delay = animation.delays[step];
-        return animation.id.startsWith('walk-')
+        return animation.speedScaled
             ? Math.max(70, Math.round(delay * 115 / this._walkSpeed))
             : delay;
     }
@@ -67,10 +70,11 @@ export class AnimationController {
     setState(state, resumeState = 'idle') {
         if (this._destroyed)
             return;
-        if (!this._animations.has(state))
-            throw new Error(`Unknown pet animation state: ${state}`);
-        if (!this._animations.has(resumeState))
-            throw new Error(`Unknown resume animation state: ${resumeState}`);
+        const fallback = this._animations.has('idle') ? 'idle' : this._animations.keys().next().value;
+        state = this._animations.has(state) ? state : fallback;
+        resumeState = this._animations.has(resumeState) ? resumeState : fallback;
+        if (!state)
+            return;
 
         this._resumeState = resumeState;
         if (this._state === state)
