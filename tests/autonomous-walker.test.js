@@ -403,6 +403,51 @@ assert(shortPosition.x < shortEast.x && shortPosition.y === 100,
     'monitors with an overlap shorter than the pet cannot be crossed');
 shortWalker.destroy();
 
+// Crossing a seam must use at most one normal walking step, including when
+// the destination's inset is recovered. Check each tick in all directions.
+for (const direction of ['left', 'right', 'up', 'down']) {
+    for (const speed of [50, 115, 200, 220]) {
+        const horizontal = direction === 'left' || direction === 'right';
+        const negative = direction === 'left' || direction === 'up';
+        const current = {index: 0, x: 0, y: 0, width: 1000, height: 800};
+        const next = {index: 1, x: horizontal ? (negative ? -1000 : 1000) : 0,
+            y: horizontal ? 0 : (negative ? -800 : 800), width: 1000, height: 800};
+        const stepClock = new FakeClock();
+        let point = {x: horizontal ? (negative ? 12 : 828) : 300,
+            y: horizontal ? 200 : (negative ? 12 : 628)};
+        let updates = 0;
+        const stepWalker = new AutonomousWalker({
+            getPosition: () => point,
+            setPosition: (x, y) => {
+                updates++;
+                point = {x, y};
+            },
+            getSize: () => ({width: 160, height: 160}),
+            getMonitors: () => [current, next],
+            schedule: stepClock.schedule,
+            cancel: stepClock.cancel,
+            now: () => stepClock.now,
+        });
+        const step = speed * 0.06;
+        assert(stepWalker.start({durationMs: 10000, speed, direction}), 'seam walk starts');
+        const ticks = Math.ceil(184 / step) + 3;
+        for (let i = 0; i < ticks; i++) {
+            const previous = {...point};
+            const previousUpdates = updates;
+            stepClock.advance(60);
+            assert(updates - previousUpdates <= 1 &&
+                Math.hypot(point.x - previous.x, point.y - previous.y) <= step + 0.00001,
+            `${direction} crossing at ${speed}px/s never exceeds one walking step`);
+        }
+        const destination = getWorkArea(next);
+        assert(point.x >= destination.x && point.y >= destination.y &&
+            point.x + 160 <= destination.right + 0.00001 &&
+            point.y + 160 <= destination.bottom + 0.00001,
+        `${direction} crossing at ${speed}px/s reaches the destination's inset`);
+        stepWalker.destroy();
+    }
+}
+
 // Reserved edges at a monitor seam must behave like a wall, even when roaming
 // across monitors is enabled. Test a reservation on either side of the seam.
 for (const direction of ['left', 'right', 'up', 'down']) {

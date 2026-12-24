@@ -14,15 +14,23 @@ Arraste, abertura do painel, alerta de agente e desativação da caminhada cance
 
 `tests/autonomous-walker.test.js` exercita três resoluções, origem negativa nos dois eixos, reservas em diferentes bordas, velocidade, inversão de direção e recuperação gradual após mudança da área útil. Os testes também cobrem interrupção por arraste, painel, alerta e desativação, com uma única persistência por caminhada, além de cancelamento, remoção de monitor e travessia entre monitores.
 
+A revisão encontrou um salto de 15 pixels em um passo de 3 pixels na entrada de outro monitor. A travessia agora mantém a posição alcançada e recupera a margem do destino gradualmente. Os testes verificam cada passo nas quatro direções, nas velocidades de 50, 115, 200 e 220 pixels por segundo.
+
 ## Custo e limites da medição
 
-O microbenchmark opcional `tests/benchmark-walking.js` executa 100.000 passos simulados por rodada, sem Shell, renderização ou agendamento real. Em cinco rodadas nesta máquina, os tempos foram 27,73 ms, 31,41 ms, 27,00 ms, 24,43 ms e 25,75 ms, equivalentes a 0,24–0,31 µs por passo. O teste mede a lógica JavaScript e os callbacks simulados. Ele não mede o custo de composição, animação ou atualizações de atores.
+O microbenchmark opcional `tests/benchmark-walking.js` executa 100.000 passos simulados por rodada, sem Shell, renderização ou agendamento real. Em cinco rodadas nesta máquina após o ajuste da travessia, os tempos foram 25,79 ms, 29,34 ms, 26,41 ms, 24,69 ms e 25,11 ms, equivalentes a 0,25–0,29 µs por passo. O teste mede a lógica JavaScript e os callbacks simulados. Ele não mede o custo de composição, animação ou atualizações de atores.
 
 Para executar em um caminho ASCII, use `gjs -m tests/benchmark-walking.js`. Em caminhos com caracteres não ASCII, crie um link simbólico temporário para o repositório e execute o arquivo pelo link, como faz `tests/run-all.sh`.
 
 A [medição anterior da issue #57](2026-12-24-issue-57-ux.md) observou 2,83% de um núcleo para o processo inteiro do Shell durante seis segundos de caminhada no GNOME 48.7 headless, com dois monitores virtuais. A amostra é anterior a esta alteração e não isola o custo da extensão. A escolha de 60 ms mantém a frequência já observada e limita os passos a aproximadamente 17 por segundo enquanto a caminhada está ativa.
 
-Uma reserva que não seja informada ao compositor, como um dock que se sobreponha à área útil sem reservar espaço, não pode ser deduzida apenas pela geometria fornecida pelo GNOME. A validação visual e a medição de CPU do Shell com esta versão devem ser feitas em uma sessão GNOME. O roteiro está no [guia de desenvolvimento](../development.md#smoke-test-do-companion-autônomo).
+## Validação no GNOME
+
+No GNOME 48.7 headless/Wayland isolado, com dois monitores virtuais, o candidato `f0fe432` caminhou dentro do monitor, parou imediatamente quando a caminhada foi desabilitada e manteve a posição gravada. O retorno gradual de uma posição inicial `[24, -65]` à área útil e a interrupção por alerta também foram observados. O ajuste posterior da margem na travessia foi verificado pelos testes por passo descritos acima. A continuidade visual da travessia após esse ajuste ainda precisa de nova verificação no Shell.
+
+Na mesma sessão, a amostra de cinco segundos do processo inteiro do Shell registrou 0,40% de um núcleo em repouso e 3,40% durante a caminhada. As medianas de RSS foram 220476 KiB e 220348 KiB, respectivamente. As amostras são curtas e não isolam o custo da extensão ou uma diferença de memória.
+
+Uma reserva que não seja informada ao compositor, como um dock que se sobreponha à área útil sem reservar espaço, não pode ser deduzida apenas pela geometria fornecida pelo GNOME. A validação em monitores físicos permanece pendente. O roteiro está no [guia de desenvolvimento](../development.md#smoke-test-do-companion-autônomo).
 
 ## Referências
 

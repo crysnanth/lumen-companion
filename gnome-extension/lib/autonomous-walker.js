@@ -222,9 +222,6 @@ export class AutonomousWalker {
                         (this._canEnterMonitor?.(candidate) ?? true);
                 }) ?? null
                 : null;
-            const nextArea = adjacent
-                ? getWorkArea(adjacent, this._getWorkAreaForMonitor?.(adjacent.index) ?? null, WORK_AREA_INSET)
-                : null;
             if (adjacent) {
                 this._crossingMonitorSeam = true;
                 const nextX = horizontal ? next : position.x;
@@ -238,8 +235,8 @@ export class AutonomousWalker {
                     (this._direction === 'up' && nextY + size.height <= adjacent.y + adjacent.height)) {
                     this._monitor = adjacent;
                     this._crossingMonitorSeam = false;
-                    const clamped = clampPosition({x: nextX, y: nextY}, size, nextArea);
-                    this._setPosition(clamped.x, clamped.y);
+                    // Keep this step's position. The next step recovers the
+                    // destination's inset at walking speed without a jump.
                 }
             } else {
                 if (this._crossingMonitorSeam) {
