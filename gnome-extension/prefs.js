@@ -265,6 +265,13 @@ export default class LumenPetPreferences extends ExtensionPreferences {
         settings.bind('mouse-interactions-enabled', mouseRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         interaction.add(mouseRow);
 
+        const quickActionsRow = new Adw.SwitchRow({
+            title: 'Ações rápidas',
+            subtitle: 'Abra com o botão direito ou Menu/Shift+F10 com o Lúmen focado.',
+        });
+        settings.bind('quick-actions-enabled', quickActionsRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        interaction.add(quickActionsRow);
+
         const dialogueRow = new Adw.SwitchRow({
             title: 'Conversas locais espontâneas',
             subtitle: 'Mostra um convite curto ao clicar; nenhuma rede ou IA é usada.',

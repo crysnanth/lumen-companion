@@ -1,6 +1,8 @@
 import {AnimationController} from '../gnome-extension/lib/animation-controller.js';
 import {BehaviorController} from '../gnome-extension/lib/behavior-controller.js';
 import {PetController} from '../gnome-extension/lib/pet-controller.js';
+import {InteractionPolicy} from '../gnome-extension/lib/interaction-policy.js';
+import {PresentationState} from '../gnome-extension/lib/presentation-state.js';
 import {PetStateMachine} from '../gnome-extension/lib/state-machine.js';
 
 function assert(condition, message) {
@@ -40,16 +42,21 @@ function setup() {
     const frames = [];
     const actions = [];
     let controller;
-    let base = 'idle';
+    const presentation = new PresentationState();
+    const interaction = new InteractionPolicy();
+    const canOpenMenu = () => interaction.canOpenMenu() && presentation.allowsQuickActions;
     const animation = new AnimationController((state, index) => frames.push({at: clock.now, state, index}), undefined, {
         schedule: clock.schedule,
         cancel: clock.cancel,
         now: () => clock.now,
-        onComplete: state => controller?.handleAnimationCompleted(state),
+        onComplete: state => {
+            presentation.complete(state);
+            controller?.handleAnimationCompleted(state);
+        },
     });
     const behavior = new BehaviorController(action => {
         actions.push(action?.id ?? null);
-        animation.setAutonomousAction(action, base);
+        animation.setAutonomousAction(action, presentation.agent);
     }, {
         schedule: (callback, delay) => clock.schedule(delay, callback),
         cancel: clock.cancel,
@@ -61,7 +68,7 @@ function setup() {
     });
     const view = {
         updatePanel: () => {},
-        setBaseState: (state, resume = 'idle') => { base = state === 'completed' ? resume : state; },
+        setBaseState: (state, resume = 'idle') => presentation.setBaseState(state, resume),
         setState: (state, resume = 'idle') => {
             view.setBaseState(state, resume);
             animation.setState(state, resume);
@@ -85,7 +92,8 @@ function setup() {
         animation.destroy();
         assert(clock.timers.size === 0, 'all sources are removed');
     };
-    return {clock, frames, actions, animation, behavior, controller, event, destroy, getBase: () => base};
+    return {clock, frames, actions, animation, behavior, controller, event, destroy, presentation,
+        interaction, canOpenMenu, getBase: () => presentation.agent};
 }
 
 for (const entry of ['before-alert', 'during-alert', 'leave-during-alert']) {
@@ -200,6 +208,35 @@ for (const entry of ['hover-active', 'action-active']) {
         'a new alert invalidates the pending completion and blocks hover');
     sample.event('task_interrupted', 'new-task');
     assert(sample.behavior._activeAction?.id === 'hover', 'hover returns only after the new alert clears');
+    sample.destroy();
+}
+
+{
+    const sample = setup();
+    // Both pointer and keyboard use the same menu guard in PetView.
+    sample.behavior.setHovered(true, 'left');
+    assert(sample.canOpenMenu(), 'quick menu is available while hovering idle');
+    sample.event('approval_required');
+    assert(!sample.canOpenMenu(), 'the alert owns presentation and blocks the quick menu');
+    sample.event('task_interrupted');
+    assert(sample.behavior._activeAction?.id === 'hover' && sample.presentation.agent === 'idle' &&
+        sample.presentation.presented === 'idle' && sample.canOpenMenu(),
+    'resolving an alert restores the menu while stationary hover is active');
+    sample.behavior.setHovered(false);
+    assert(sample.canOpenMenu(), 'leaving hover does not retain the old alert guard');
+    sample.behavior.setHovered(true, 'right');
+    sample.event('task_completed', 'completion-task');
+    assert(!sample.canOpenMenu(), 'completion blocks quick actions until its animation finishes');
+    sample.clock.advance(500);
+    assert(sample.presentation.presented === 'idle' && sample.canOpenMenu(),
+        'completion releases the guard and restores hover');
+    sample.event('approval_required', 'new-task');
+    sample.presentation.complete('completed');
+    assert(sample.presentation.presented === 'approval_required' && !sample.canOpenMenu(),
+        'a stale completion cannot release a newer alert');
+    sample.event('task_interrupted', 'new-task');
+    sample.interaction.enabled = false;
+    assert(!sample.canOpenMenu(), 'disabled interactions still block both menu entry paths');
     sample.destroy();
 }
 

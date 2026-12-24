@@ -47,7 +47,7 @@ export default class LumenPetExtension extends Extension {
         this._hasUsableMonitor = true;
         this._shutdownSignalId = global.connect('shutdown', () => this._shutdown());
         this._settings = this.getSettings();
-        this._pet = new PetView(this, (x, y) => this._savePosition(x, y), interaction => {
+        this._pet = new PetView(this, (x, y) => this._savePosition(x, y), (interaction, detail) => {
             if (interaction === 'drag-begin')
                 this._behavior?.pause('drag');
             else if (interaction === 'panel-open') {
@@ -60,14 +60,29 @@ export default class LumenPetExtension extends Extension {
                 this._finishDialogue();
                 this._behavior?.resume('panel');
             }
-            else if (interaction === 'hover' || interaction === 'hover-end')
-                this._behavior?.setHovered(interaction === 'hover');
-            else if (interaction === 'click')
+            else if (interaction === 'hover' || interaction === 'hover-end' || interaction === 'hover-direction')
+                this._behavior?.setHovered(interaction !== 'hover-end', detail);
+            else if (interaction === 'quick-menu-request')
+                return {walkingAllowed: this._walkingAllowed()};
+            else if (interaction === 'quick-menu-open') {
+                this._behavior?.pause('quick-menu');
+                this._finishDialogue();
+            }
+            else if (interaction === 'quick-menu-close') {
+                this._behavior?.resume('quick-menu');
+                if (detail === 'stop')
+                    this._behavior?.cancelCurrent();
+                else if (detail)
+                    this._behavior?.requestAction(detail);
+            } else if (interaction === 'click') {
                 this._handlePetClick();
+                this._behavior?.requestReaction('wave');
+            }
         }, () => this._shutdown(), state => this._controller?.handleAnimationCompleted(state));
         this._pet.setSize(this._getDisplaySize());
         this._pet.setAnimationsEnabled(this._animationsEnabled());
         this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));
+        this._pet.setQuickActionsEnabled(this._settings.get_boolean('quick-actions-enabled'));
         this._walker = new AutonomousWalker({
             getPosition: () => {
                 const [x, y] = this._pet.actor.get_position();
@@ -239,6 +254,9 @@ export default class LumenPetExtension extends Extension {
             this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));
             this._updateFullscreenBehavior();
         });
+        this._quickActionsChangedId = this._settings.connect('changed::quick-actions-enabled', () => {
+            this._pet.setQuickActionsEnabled(this._settings.get_boolean('quick-actions-enabled'));
+        });
         this._walkSpeedChangedId = this._settings.connect('changed::walk-speed', () => {
             this._finishDialogue();
             if (this._behavior)
@@ -326,7 +344,8 @@ export default class LumenPetExtension extends Extension {
         }
 
         for (const id of [this._behaviorChangedId, this._roamingChangedId, this._roamingMonitorsChangedId,
-            this._reducedMotionChangedId, this._mouseInteractionsChangedId, this._walkSpeedChangedId]) {
+            this._reducedMotionChangedId, this._mouseInteractionsChangedId, this._quickActionsChangedId,
+            this._walkSpeedChangedId]) {
             if (id)
                 this._settings.disconnect(id);
         }
@@ -335,6 +354,7 @@ export default class LumenPetExtension extends Extension {
         this._roamingMonitorsChangedId = 0;
         this._reducedMotionChangedId = 0;
         this._mouseInteractionsChangedId = 0;
+        this._quickActionsChangedId = 0;
         this._walkSpeedChangedId = 0;
         if (this._dialoguePreferenceChangedId) {
             this._settings.disconnect(this._dialoguePreferenceChangedId);

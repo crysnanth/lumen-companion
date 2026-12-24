@@ -59,6 +59,11 @@
       <summary>Interações com o mouse</summary>
       <description>Permite reações leves ao passar o mouse, clicar e arrastar o personagem.</description>
     </key>
+    <key name="quick-actions-enabled" type="b">
+      <default>true</default>
+      <summary>Menu de ações rápidas</summary>
+      <description>Permite abrir ações rápidas com o botão direito ou pelo teclado.</description>
+    </key>
     <key name="reduced-motion" type="b">
       <default>false</default>
       <summary>Reduzir movimentos</summary>

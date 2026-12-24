@@ -41,6 +41,12 @@ const AUTONOMOUS_STATES = [
         'looking-0.png', 'looking-1.png', 'idle-0.png', 'looking-1.png'],
     mirrorX: [false, false, false, true, true, true, false, false],
     delays: [420, 120, 220, 120, 420, 120, 220, 120], loop: true, fallback: 'idle'},
+    ...['left', 'right'].map(direction => ({
+        id: `gaze-${direction}`,
+        files: ['looking-0.png', 'looking-1.png', 'looking-0.png'],
+        mirrorX: direction === 'left' ? [true, true, true] : [],
+        delays: [900, 130, 900], loop: true, fallback: 'looking',
+    })),
     {id: 'sitting', files: ['sitting-0.png', 'sitting-1.png', 'sitting-0.png', 'sitting-2.png', 'sitting-3.png'],
         delays: [800, 350, 800, 130, 350], loop: true, fallback: 'idle'},
     {id: 'stretching', files: [1, 0, 2, 3, 2, 0, 1].map(index => `stretching-${index}.png`),
