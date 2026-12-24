@@ -48,3 +48,20 @@ assert(monotonicDialogue.choose('pet') === null,
     'a dialogue expires when its monotonic timeout elapses');
 monotonicDialogue.cancel();
 print('PASS: local dialogue choices, roaming gate, one-shot answers and cooldown');
+
+let clickTime = 0;
+const clickDialogue = new DialogueController({now: () => clickTime});
+const firstClick = clickDialogue.handlePetClick({enabled: true, walkingAllowed: true});
+assert(firstClick.kind === 'dialogue' && firstClick.dialogue.choices.length === 3, 'first click opens a question');
+clickTime += 1000; // Beyond the system double-click interval.
+assert(clickDialogue.handlePetClick({enabled: true}).kind === 'keep-dialogue' && clickDialogue.hasActiveDialogue,
+    'a second click keeps the existing question and its choices');
+clickTime += 60000;
+assert(clickDialogue.handlePetClick({enabled: true}).kind === 'keep-dialogue' &&
+    clickDialogue.choose('pet')?.behavior === 'pet', 'an active question survives even after cooldown');
+assert(clickDialogue.handlePetClick({enabled: true}).kind === 'dialogue', 'a later click starts a new question');
+assert(clickDialogue.handlePetClick({enabled: true, hasAgentTasks: true}).kind === 'panel',
+    'agent work takes priority over a local question');
+clickDialogue.cancel();
+assert(clickDialogue.handlePetClick({enabled: false}).kind === 'panel', 'disabled dialogue opens the panel');
+assert(clickDialogue.handlePetClick({enabled: true}).kind === 'panel', 'a new question on cooldown falls back to the panel');

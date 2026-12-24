@@ -176,7 +176,7 @@ export class BehaviorController {
         this._scheduleNext();
     }
 
-    requestAction(id, {manual = true} = {}) {
+    requestAction(id, {manual = true, allowDuringDialogue = false} = {}) {
         const action = this._actions.find(candidate => candidate.id === id && this._isAllowed(candidate));
         if (!action || (!manual && (!this._isSpontaneous(action) || (this._cooldowns.get(id) ?? 0) > this._now())))
             return false;
@@ -187,7 +187,10 @@ export class BehaviorController {
             this._clearTimer();
             this._finishAction();
         }
-        if (!this._canAct(manual))
+        const dialogueOnly = manual && allowDuringDialogue && !this._destroyed &&
+            this._agentState === 'idle' && !this._activeAction && this._pauseReasons.size === 1 &&
+            this._pauseReasons.has('dialogue');
+        if (!this._canAct(manual) && !dialogueOnly)
             return false;
         this._suspendedAction = null;
         this._beginAction(action, {spontaneous: !manual});

@@ -23,3 +23,5 @@ Em GNOME/Wayland, confirme com um aplicativo aberto atrás do balão:
 4. Clique no aplicativo fora do retângulo do balão e desabilite a extensão com um balão visível. Confira passagem de entrada e limpeza de atores e sinais.
 
 Os testes GJS verificam a lógica pura e a integração dos controladores. A navegação de foco, a rolagem e as regiões reais de entrada dependem do compositor GNOME.
+
+A revisão do PR identificou duas regressões de interação. Cliques adicionais no personagem agora preservam a pergunta aberta, inclusive depois do cooldown. Eventos sem prioridade e mensagens locais também preservam a pergunta. A navegação por Tab e Shift+Tab percorre explicitamente o texto, o botão de fechar quando disponível e cada ação visível. O controle focado é revelado na área rolável. Os testes `tests/bubble-focus.test.js`, `tests/bubble-message.test.js` e `tests/dialogue-controller.test.js` cobrem esses caminhos.

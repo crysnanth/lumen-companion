@@ -64,19 +64,17 @@ export default class LumenPetExtension extends Extension {
                 this._behavior?.setHovered(interaction !== 'hover-end', detail);
             else if (interaction === 'quick-menu-request')
                 return {walkingAllowed: this._walkingAllowed()};
-            else if (interaction === 'quick-menu-open') {
+            else if (interaction === 'quick-menu-open')
                 this._behavior?.pause('quick-menu');
-                this._finishDialogue();
-            }
             else if (interaction === 'quick-menu-close') {
                 this._behavior?.resume('quick-menu');
                 if (detail === 'stop')
                     this._behavior?.cancelCurrent();
                 else if (detail)
-                    this._behavior?.requestAction(detail);
+                    this._behavior?.requestAction(detail, {allowDuringDialogue: true});
             } else if (interaction === 'click') {
-                this._handlePetClick();
-                this._behavior?.requestReaction('wave');
+                if (this._handlePetClick() !== false)
+                    this._behavior?.requestReaction('wave');
             }
         }, () => this._shutdown(), state => this._controller?.handleAnimationCompleted(state));
         this._pet.setSize(this._getDisplaySize());
@@ -139,8 +137,9 @@ export default class LumenPetExtension extends Extension {
         this._controller.start();
         this._behavior.start();
         this._integrationConfig = new IntegrationConfigWatcher(() => {
-            this._finishDialogue(false);
-            this._controller?.reconcileSources(this._integrationConfig.getActiveSources());
+            const result = this._controller?.reconcileSources(this._integrationConfig.getActiveSources());
+            if (result && result.state !== 'idle')
+                this._finishDialogue();
         });
         this._integrationConfig.start();
         this._controller.reconcileSources(this._integrationConfig.getActiveSources());
@@ -164,7 +163,8 @@ export default class LumenPetExtension extends Extension {
                 return {accepted: false, state: 'idle', reason: 'integration disabled or not preferred'};
             const result = this._controller.handleEvent(event);
             if (result.accepted) {
-                this._finishDialogue(false);
+                if (result.state !== 'idle')
+                    this._finishDialogue();
                 this._sounds.play(result.state);
                 const key = getLastEventSettingKey(event?.source);
                 if (key && typeof event.kind === 'string') {
@@ -208,7 +208,6 @@ export default class LumenPetExtension extends Extension {
         this._fullscreenSignalId = global.display.connect('in-fullscreen-changed',
             () => this._updateFullscreenBehavior());
         this._petSizeChangedId = this._settings.connect('changed::pet-size', () => {
-            this._finishDialogue();
             this._pet.setSize(this._getDisplaySize());
             this._reconcileMonitorLayout();
             if (!this._hasUsableMonitor) {
@@ -224,36 +223,28 @@ export default class LumenPetExtension extends Extension {
             this._updateFullscreenBehavior();
         });
         this._animationsChangedId = this._settings.connect('changed::animations-enabled', () => {
-            this._finishDialogue();
             this._pet.setAnimationsEnabled(this._animationsEnabled());
         });
         this._fullscreenChangedId = this._settings.connect('changed::hide-in-fullscreen', () => {
-            this._finishDialogue();
             this._updateFullscreenBehavior();
         });
         this._soundsChangedId = this._settings.connect('changed::sounds-enabled', () => {
-            this._finishDialogue();
             this._sounds.setEnabled(this._settings.get_boolean('sounds-enabled'));
         });
         this._behaviorChangedId = this._settings.connect('changed::autonomous-behaviors-enabled', () => {
-            this._finishDialogue();
             this._behavior.setEnabled(this._settings.get_boolean('autonomous-behaviors-enabled'));
         });
         this._roamingChangedId = this._settings.connect('changed::roaming-enabled', () => {
-            this._finishDialogue();
             this._behavior.setActionEnabled('walk', this._walkingAllowed());
         });
         this._roamingMonitorsChangedId = this._settings.connect('changed::roam-all-monitors', () => {
-            this._finishDialogue();
             this._behavior.cancelCurrent();
         });
         this._reducedMotionChangedId = this._settings.connect('changed::reduced-motion', () => {
-            this._finishDialogue();
             this._pet.setAnimationsEnabled(this._animationsEnabled());
             this._behavior.setActionEnabled('walk', this._walkingAllowed());
         });
         this._mouseInteractionsChangedId = this._settings.connect('changed::mouse-interactions-enabled', () => {
-            this._finishDialogue();
             this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));
             this._updateFullscreenBehavior();
         });
@@ -261,16 +252,13 @@ export default class LumenPetExtension extends Extension {
             this._pet.setQuickActionsEnabled(this._settings.get_boolean('quick-actions-enabled'));
         });
         this._walkSpeedChangedId = this._settings.connect('changed::walk-speed', () => {
-            this._finishDialogue();
             if (this._behavior)
                 this._behavior.cancelCurrent();
         });
         this._frequencyChangedId = this._settings.connect('changed::behavior-frequency', () => {
-            this._finishDialogue();
             this._behavior.setFrequency(this._settings.get_int('behavior-frequency'));
         });
         this._quietModeChangedId = this._settings.connect('changed::quiet-mode', () => {
-            this._finishDialogue();
             this._behavior.setQuietMode(this._settings.get_boolean('quiet-mode'));
             this._behavior.setActionEnabled('walk', this._walkingAllowed());
             this._pet.setAnimationsEnabled(this._animationsEnabled());
@@ -402,26 +390,23 @@ export default class LumenPetExtension extends Extension {
 
     _handlePetClick() {
         if (this._shuttingDown)
-            return;
-        // A previous optional dialogue timeout must not affect a new choice.
-        this._dialogueTimeout?.cancel();
+            return false;
         const snapshot = this._controller.getSnapshot();
-        if (snapshot.tasks.length > 0) {
+        const intent = this._dialogue.handlePetClick({
+            hasAgentTasks: snapshot.tasks.length > 0,
+            enabled: this._settings.get_boolean('spontaneous-dialogue-enabled'),
+            walkingAllowed: this._walkingAllowed(),
+        });
+        // Keep the existing question and its optional timeout untouched.
+        if (intent.kind === 'keep-dialogue')
+            return false;
+        this._dialogueTimeout?.cancel();
+        if (intent.kind === 'panel') {
             this._finishDialogue();
             this._pet.togglePanel();
-            return;
+            return true;
         }
-        if (!this._settings.get_boolean('spontaneous-dialogue-enabled')) {
-            this._finishDialogue();
-            this._pet.togglePanel();
-            return;
-        }
-        const dialogue = this._dialogue.start({walkingAllowed: this._walkingAllowed()});
-        if (!dialogue) {
-            this._finishDialogue();
-            this._pet.togglePanel();
-            return;
-        }
+        const dialogue = intent.dialogue;
         this._behavior.pause('dialogue');
         this._dialogueActive = true;
         if (Number.isFinite(dialogue.timeoutMs) && dialogue.timeoutMs > 0)
@@ -430,7 +415,11 @@ export default class LumenPetExtension extends Extension {
             const selected = this._dialogue.choose(choice.id);
             if (!selected)
                 return;
-            this._finishDialogue(false);
+            this._finishDialogue();
+            if (selected.behavior === 'walk' && !this._walkingAllowed()) {
+                this._pet.showMessage('Lúmen', 'A caminhada está desativada.');
+                return;
+            }
             this._pet.showMessage('Lúmen', selected.reply);
             if (selected.behavior)
                 this._behavior.requestAction(selected.behavior);
@@ -440,6 +429,7 @@ export default class LumenPetExtension extends Extension {
             dismissible: true,
             onDismiss: () => this._finishDialogue(false),
         });
+        return true;
     }
 
     _finishDialogue(hideBubble = true) {
@@ -449,7 +439,7 @@ export default class LumenPetExtension extends Extension {
         this._dialogue?.cancel();
         this._behavior?.resume('dialogue');
         if (hideBubble && wasActive)
-            this._pet?.hideMessage();
+            this._pet?.hideMessage('local');
     }
 
     _onBehaviorAction(action) {

@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
+import {getBubbleFocusOrder, nextBubbleFocusTarget} from './bubble-focus.js';
 
 const KIND_LABELS = {casual: '', question: 'Pergunta', alert: 'Alerta', error: 'Erro'};
 
@@ -58,8 +59,24 @@ export class SpeechBubble {
         });
         this.actor.add_child(this._scroll);
 
+        // Shell's default focus traversal can cycle between the scroll view
+        // and its first child. Handle Tab before the focused child sees it.
+        this.actor.connect('captured-event', (_actor, event) => {
+            if (event.type() !== Clutter.EventType.KEY_PRESS)
+                return Clutter.EVENT_PROPAGATE;
+            const key = event.get_key_symbol();
+            if (key !== Clutter.KEY_Tab && key !== Clutter.KEY_ISO_Left_Tab)
+                return Clutter.EVENT_PROPAGATE;
+            const focus = global.stage.get_key_focus();
+            const order = getBubbleFocusOrder(this.actor, this._close, this._buttons);
+            const backwards = key === Clutter.KEY_ISO_Left_Tab ||
+                Boolean(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+            nextBubbleFocusTarget(order, focus, backwards)?.grab_key_focus();
+            return Clutter.EVENT_STOP;
+        });
         this.actor.connect('key-focus-in', () => {
             this._focused = true;
+            this._scroll.get_vadjustment().value = 0;
             this._style();
         });
         this.actor.connect('key-focus-out', () => {
@@ -68,13 +85,6 @@ export class SpeechBubble {
         });
         this.actor.connect('key-press-event', (_actor, event) => {
             const key = event.get_key_symbol();
-            if (key === Clutter.KEY_Tab && global.stage.get_key_focus() === this.actor) {
-                const first = this._close.visible ? this._close : this._buttons[0];
-                if (first) {
-                    first.grab_key_focus();
-                    return Clutter.EVENT_STOP;
-                }
-            }
             if (key === Clutter.KEY_Escape) {
                 if (this._message?.dismissible)
                     this._onDismiss?.();

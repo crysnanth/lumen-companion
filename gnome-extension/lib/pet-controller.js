@@ -150,9 +150,9 @@ export class PetController {
                 metadata = attentionNeeded ? `Sessão ${sessionId} · responda no app original.` : `Sessão ${sessionId}`;
             const kind = result.state === 'approval_required' ? 'alert' :
                 result.state === 'input_required' ? 'question' : result.state === 'failed' ? 'error' : 'casual';
-            view.showMessage(title, result.message, result.persistent, [], metadata, {kind});
+            view.showMessage(title, result.message, result.persistent, [], metadata, {kind, owner: 'agent'});
         } else {
-            view.hideMessage();
+            view.hideMessage('agent');
         }
     }
 }

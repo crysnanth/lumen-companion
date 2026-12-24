@@ -1,4 +1,4 @@
-import {normalizeBubbleMessage, sameBubbleMessage, sanitizeBubbleText} from '../gnome-extension/lib/bubble-message.js';
+import {canReplaceBubble, normalizeBubbleMessage, sameBubbleMessage, sanitizeBubbleText} from '../gnome-extension/lib/bubble-message.js';
 import {DialogueController} from '../gnome-extension/lib/dialogue-controller.js';
 import {PetController} from '../gnome-extension/lib/pet-controller.js';
 
@@ -17,6 +17,11 @@ for (const kind of ['question', 'alert', 'error']) {
     const message = normalizeBubbleMessage({kind, persistent: false, dismissible: true});
     assert(message.persistent && !message.dismissible, `${kind} cannot disappear automatically or be dismissed`);
 }
+const localQuestion = normalizeBubbleMessage({kind: 'question', dismissible: true, onDismiss: () => {}});
+assert(!canReplaceBubble(localQuestion, 'local', 'local') && canReplaceBubble(localQuestion, 'local', 'agent'),
+    'local feedback cannot overwrite a question, while agent presentation can preempt it');
+assert(!canReplaceBubble(normalizeBubbleMessage({kind: 'alert'}), 'agent', 'local'),
+    'local messages cannot replace persistent agent attention');
 let dismissed = 0;
 const question = normalizeBubbleMessage({kind: 'question', dismissible: true, onDismiss: () => dismissed++,
     actions: [{label: 'Escolher', onClick: () => {}}, {label: 'Inválido'}, null,
@@ -60,4 +65,26 @@ for (const [kind, expected] of [['approval_required', 'alert'], ['input_required
         timestamp: new Date(1700000000000 + sequence * 1000 - 500).toISOString()});
 }
 controller.destroy();
+
+// An unrelated terminal event must not clear a local question. A real
+// agent alert takes ownership, and subsequent idle clears that alert.
+let visible = {owner: 'local', message: localQuestion};
+const ownedController = new PetController({
+    updatePanel: () => {}, setState: () => {},
+    showMessage: (title, message, persistent, actions, metadata, options) => {
+        if (canReplaceBubble(visible?.message, visible?.owner, options.owner))
+            visible = {owner: options.owner, message: normalizeBubbleMessage({title, message, persistent,
+                actions, metadata, ...options})};
+    },
+    hideMessage: owner => { if (visible?.owner === owner) visible = null; },
+});
+const event = {schema_version: 1, source: 'codex_cli', session_id: 'session', task_id: 'task',
+    timestamp: '2026-12-24T12:00:00Z'};
+ownedController.handleEvent({...event, kind: 'idle'});
+assert(visible?.owner === 'local', 'an unrelated idle event leaves the local question visible');
+ownedController.handleEvent({...event, task_id: 'other', kind: 'approval_required'});
+assert(visible?.owner === 'agent' && visible.message.kind === 'alert', 'agent attention preempts the local question');
+ownedController.handleEvent({...event, task_id: 'other', kind: 'task_interrupted', timestamp: '2026-12-24T12:00:01Z'});
+assert(visible === null, 'resolving the agent alert clears only the agent message');
+ownedController.destroy();
 print('PASS: bubble sanitization, local cancellation, persistence and agent presentation types');

@@ -22,12 +22,27 @@ export class DialogueController {
         this._activeDialogue = null;
     }
 
+    get hasActiveDialogue() {
+        if (this._activeDialogue && this._now() >= this._activeDialogue.expiresAt)
+            this._activeDialogue = null;
+        return Boolean(this._activeDialogue);
+    }
+
+    // A repeated click keeps an unanswered question open. Panel fallback is
+    // reserved for disabled dialogue, active agents or a new start on cooldown.
+    handlePetClick({hasAgentTasks = false, enabled = false, walkingAllowed = false} = {}) {
+        if (hasAgentTasks || !enabled)
+            return {kind: 'panel'};
+        if (this.hasActiveDialogue)
+            return {kind: 'keep-dialogue'};
+        const dialogue = this.start({walkingAllowed});
+        return dialogue ? {kind: 'dialogue', dialogue} : {kind: 'panel'};
+    }
+
     start({walkingAllowed = false, dialogueId = 'pause'} = {}) {
         const now = this._now();
-        if (this._activeDialogue && now >= this._activeDialogue.expiresAt)
-            this._activeDialogue = null;
         const dialogue = DIALOGUES.get(dialogueId);
-        if (!dialogue || this._activeDialogue || now - this._lastStarted < this._cooldownMs)
+        if (!dialogue || this.hasActiveDialogue || now - this._lastStarted < this._cooldownMs)
             return null;
         const dialogueCooldown = this._dialogueCooldownMs[dialogueId] ?? dialogue.cooldownMs;
         if (now - (this._lastStartedById.get(dialogueId) ?? -Infinity) < dialogueCooldown)

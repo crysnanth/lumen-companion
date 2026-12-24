@@ -56,6 +56,18 @@ behavior.resume('dialogue');
 assert(behavior.requestAction(selected.behavior), 'the selected action begins after dialogue resume');
 assert(clock.timers.size === 1, 'the orchestration owns only the selected action completion timer');
 
+behavior.cancelCurrent();
+behavior.pause('dialogue');
+behavior.pause('quick-menu');
+behavior.resume('quick-menu');
+assert(behavior.requestAction('pet', {allowDuringDialogue: true}),
+    'a deliberate quick action can run while a local question remains open');
+behavior.cancelCurrent();
+behavior.pause('drag');
+assert(!behavior.requestAction('pet', {allowDuringDialogue: true}),
+    'other pauses still block quick actions during a dialogue');
+behavior.resume('drag');
+behavior.resume('dialogue');
 behavior.destroy();
 dialogueTimeout.cancel();
 assert(clock.timers.size === 0, 'destroy leaves no autonomous or dialogue timer behind');

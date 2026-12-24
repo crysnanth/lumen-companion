@@ -10,7 +10,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {AnimationController} from './animation-controller.js';
 import {ANIMATION_MANIFEST, SpriteFrameCache, SPRITE_FORMAT} from './animation-manifest.js';
 import {getBubbleBounds, getBubblePlacement} from './bubble-position.js';
-import {normalizeBubbleMessage, sameBubbleMessage} from './bubble-message.js';
+import {canReplaceBubble, normalizeBubbleMessage, sameBubbleMessage} from './bubble-message.js';
 import {getGazeDirection, InteractionPolicy} from './interaction-policy.js';
 import {PetPanel} from './pet-panel.js';
 import {PresentationState} from './presentation-state.js';
@@ -79,6 +79,7 @@ export class PetView {
         this._visibleFrameMirrorX = false;
         this._messageTimeoutId = 0;
         this._message = null;
+        this._messageOwner = null;
         this._bubbleChromeAdded = false;
         this._bubbleFocusGroupAdded = false;
         this._bubbleLayoutKey = null;
@@ -362,11 +363,15 @@ export class PetView {
     showMessage(title, message, persistent = false, actions = [], metadata = '', options = {}) {
         if (this._destroying)
             return;
+        const owner = options.owner ?? 'local';
+        if (!canReplaceBubble(this._message, this._messageOwner, owner))
+            return;
         this._removeMessageTimeout();
         const next = normalizeBubbleMessage({title, message, persistent, actions, metadata, ...options});
-        if (next.persistent && sameBubbleMessage(this._message, next))
+        if (next.persistent && this._messageOwner === owner && sameBubbleMessage(this._message, next))
             return;
         this._message = next;
+        this._messageOwner = owner;
         this._renderMessage();
 
         if (!this._message.persistent) {
@@ -378,6 +383,7 @@ export class PetView {
                     if (this._destroying)
                         return GLib.SOURCE_REMOVE;
                     this._message = null;
+                    this._messageOwner = null;
                     this._hideBubble();
                     return GLib.SOURCE_REMOVE;
                 });
@@ -392,11 +398,12 @@ export class PetView {
         message.onDismiss?.();
     }
 
-    hideMessage() {
-        if (this._destroying)
+    hideMessage(owner = null) {
+        if (this._destroying || (owner && this._messageOwner !== owner))
             return;
         this._removeMessageTimeout();
         this._message = null;
+        this._messageOwner = null;
         this._hideBubble();
     }
 

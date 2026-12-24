@@ -46,3 +46,13 @@ export function sameBubbleMessage(left, right) {
         left.actions.length === right.actions.length && left.actions.every((action, index) =>
             action.label === right.actions[index].label && action.onClick === right.actions[index].onClick);
 }
+
+// A local question is only replaced by an agent presentation or an explicit
+// local dismissal. Agent attention cannot be overwritten by local feedback.
+export function canReplaceBubble(current, currentOwner, nextOwner) {
+    if (!current?.persistent || currentOwner === nextOwner && currentOwner === 'agent')
+        return true;
+    if (currentOwner === 'agent' && nextOwner === 'local')
+        return false;
+    return !(currentOwner === 'local' && current.kind === 'question' && nextOwner === 'local');
+}
