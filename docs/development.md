@@ -122,3 +122,5 @@ Cada conexão de sinal e timeout criado pela extensão precisa ser removido no d
 O [relatório da issue #57](reports/2026-12-24-issue-57-ux.md) reúne o roteiro de tela cheia, arraste, bordas, persistência, hover e animações. Para regenerar os quadros derivados e as regiões de entrada, execute `./scripts/generate-ux-sprites.sh` na raiz e confira o diff dos arquivos gerados.
 
 O formato dos arquivos, metadados e procedimentos para novas aparências está em [Catálogo e pacotes de sprites](sprite-packs.md). O [relatório da issue #18](reports/2026-12-24-issue-18-sprites.md) registra os testes e a medição de memória.
+
+O [relatório da issue #20](reports/2026-12-24-issue-20-interactions.md) descreve os gestos, as ações rápidas e o roteiro de validação por teclado e click-through.

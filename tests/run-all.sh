@@ -33,6 +33,7 @@ test_files=(
     tests/idle-scheduling.test.js
     tests/integration-preferences.test.js
     tests/integration-status.test.js
+    tests/interactions.test.js
     tests/monitor-geometry.test.js
     tests/pet-controller.test.js
     tests/pet-panel-formatter.test.js

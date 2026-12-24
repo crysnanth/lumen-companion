@@ -65,6 +65,7 @@ export class BehaviorController {
         this._activeAction = null;
         this._actionStartedAt = 0;
         this._hovered = false;
+        this._hoverDirection = 'center';
         this._suspendedAction = null;
         this._agentState = 'idle';
         this._enabled = true;
@@ -176,23 +177,50 @@ export class BehaviorController {
     }
 
     requestAction(id, {manual = true} = {}) {
-        if (!this._canAct(manual) || this._activeAction)
-            return false;
         const action = this._actions.find(candidate => candidate.id === id && this._isAllowed(candidate));
         if (!action || (!manual && (!this._isSpontaneous(action) || (this._cooldowns.get(id) ?? 0) > this._now())))
+            return false;
+        // An explicit choice may replace pointer tracking, but never an agent
+        // state, a pause or another deliberate action.
+        if (manual && this._activeAction?.id === 'hover' && this._pauseReasons.size === 0 &&
+            this._agentState === 'idle') {
+            this._clearTimer();
+            this._finishAction();
+        }
+        if (!this._canAct(manual))
             return false;
         this._suspendedAction = null;
         this._beginAction(action, {spontaneous: !manual});
         return true;
     }
 
+    // Click feedback is allowed while its panel or local dialogue is open.
+    // Other pauses and agent states keep presentation ownership.
+    requestReaction(id = 'wave') {
+        if (this._destroyed || this._agentState !== 'idle' ||
+            [...this._pauseReasons].some(reason => !['panel', 'dialogue'].includes(reason)) ||
+            !['wave', 'pet'].includes(id))
+            return false;
+        const action = this._actions.find(candidate => candidate.id === id && this._isAllowed(candidate));
+        if (!action || (this._activeAction && this._activeAction.id !== 'hover'))
+            return false;
+        this._clearTimer();
+        this._finishAction();
+        this._suspendedAction = null;
+        this._beginAction(action);
+        return true;
+    }
+
     // Hover lasts for the pointer's stay over the pet and never interrupts a
     // deliberate action or an agent's state.
-    setHovered(hovered) {
+    setHovered(hovered, direction = null) {
         if (this._destroyed)
             return;
         this._hovered = Boolean(hovered);
+        if (direction && ['left', 'center', 'right'].includes(direction))
+            this._hoverDirection = direction;
         if (!hovered) {
+            this._hoverDirection = 'center';
             if (this._activeAction?.id === 'hover') {
                 this._clearTimer();
                 this._finishAction();
@@ -200,11 +228,19 @@ export class BehaviorController {
             }
             return;
         }
+        const animation = this._hoverDirection === 'center' ? 'looking' : `gaze-${this._hoverDirection}`;
+        if (this._activeAction?.id === 'hover') {
+            if (this._activeAction.animation !== animation) {
+                this._activeAction = {id: 'hover', animation};
+                this._onAction?.(this._activeAction);
+            }
+            return;
+        }
         if (!this._canAct(true) || this._activeAction)
             return;
         this._clearTimer();
         this._suspendedAction = null;
-        this._activeAction = {id: 'hover', animation: 'looking'};
+        this._activeAction = {id: 'hover', animation};
         this._onAction?.(this._activeAction);
     }
 

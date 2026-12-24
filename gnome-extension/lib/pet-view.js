@@ -5,10 +5,12 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {AnimationController} from './animation-controller.js';
 import {ANIMATION_MANIFEST, SpriteFrameCache, SPRITE_FORMAT} from './animation-manifest.js';
 import {getBubblePlacement} from './bubble-position.js';
+import {getGazeDirection, InteractionPolicy} from './interaction-policy.js';
 import {PetPanel} from './pet-panel.js';
 import {clipRectangleToMonitors} from './position-store.js';
 import {SpeechBubble} from './speech-bubble.js';
@@ -41,6 +43,15 @@ export class PetView {
         this._mouseEnabled = true;
         this._presentationVisible = true;
         this._hovered = false;
+        this._gazeDirection = 'center';
+        this._interactionPolicy = new InteractionPolicy();
+        this._dragGuardId = 0;
+        this._quickActionsEnabled = true;
+        this._quickMenu = null;
+        this._quickMenuManager = null;
+        this._quickMenuItems = new Map();
+        this._pendingQuickAction = null;
+        this._presentedState = 'idle';
         this._hoverCheckId = 0;
         this._animationsEnabled = true;
         this._sleepSourceId = 0;
@@ -129,12 +140,27 @@ export class PetView {
         this._spriteActor.set_position(this._spriteX, SPRITE_Y);
         this.actor.add_child(this._spriteActor);
 
+        this._focusRing = new St.Widget({
+            reactive: false, can_focus: false, visible: false,
+            style: 'background-color: transparent; border: 2px solid #62e5ed; border-radius: 8px;',
+        });
+        this._focusRing.set_size(this._displaySize, this._displaySize);
+        this._focusRing.set_position(this._spriteX, SPRITE_Y);
+        this.actor.add_child(this._focusRing);
+        this._focusProxy = new St.Widget({
+            reactive: false, can_focus: false, width: 1, height: 1,
+        });
+        this.actor.add_child(this._focusProxy);
         this.actor.add_child(this._sleepGlyph);
         for (const target of this._hitTargets)
             this.actor.add_child(target);
         this._animation = new AnimationController((state, index) => {
             this._showFrame(state, index);
-        }, ANIMATION_MANIFEST, {onComplete: state => this._onAnimationCompleted?.(state)});
+        }, ANIMATION_MANIFEST, {onComplete: state => {
+            if (state === 'completed')
+                this._presentedState = this._agentState;
+            this._onAnimationCompleted?.(state);
+        }});
         this._animation.setState('idle');
     }
 
@@ -156,6 +182,8 @@ export class PetView {
 
         this._spriteActor.set_size(displaySize, displaySize);
         this._spriteActor.set_position(this._spriteX, SPRITE_Y);
+        this._focusRing.set_size(displaySize, displaySize);
+        this._focusRing.set_position(this._spriteX, SPRITE_Y);
 
         const [x, y] = this.actor.get_position();
         this._syncHitboxes(this._hitboxState);
@@ -178,6 +206,9 @@ export class PetView {
     setState(state, resumeState = 'idle') {
         if (this._destroying)
             return;
+        this._presentedState = state;
+        if (state !== 'idle')
+            this._closeQuickMenu();
         this.setBaseState(state, resumeState);
         this._animation.setState(state, resumeState);
     }
@@ -208,9 +239,21 @@ export class PetView {
         if (this._destroying)
             return;
         this._mouseEnabled = Boolean(enabled);
+        this._interactionPolicy.enabled = this._mouseEnabled;
+        this._focusProxy.visible = this._mouseEnabled;
         this._syncHitboxes(this._hitboxState);
-        if (!this._mouseEnabled)
+        if (!this._mouseEnabled) {
+            this._destroyQuickMenu();
             this._setHovered(false);
+        }
+    }
+
+    setQuickActionsEnabled(enabled) {
+        if (this._destroying)
+            return;
+        this._quickActionsEnabled = Boolean(enabled);
+        if (!this._quickActionsEnabled)
+            this._destroyQuickMenu();
     }
 
     setPresentationVisible(visible) {
@@ -220,11 +263,13 @@ export class PetView {
         if (this._presentationVisible === visible)
             return;
         this._presentationVisible = visible;
+        this._interactionPolicy.visible = visible;
         this.actor.visible = visible;
         this._syncHitboxes(this._hitboxState);
         if (visible)
             this._renderMessage();
         else {
+            this._closeQuickMenu();
             this._setHovered(false);
             this._hideBubble();
         }
@@ -243,6 +288,10 @@ export class PetView {
                 affectsStruts: false, affectsInputRegion: true, trackFullscreen: false,
             });
         }
+        Main.ctrlAltTabManager.addGroup(this._focusProxy, 'Lúmen', 'face-smile-symbolic', {
+            proxy: this._focusProxy,
+            focusCallback: () => this._focusInteraction(),
+        });
         this._chromeAdded = true;
     }
 
@@ -362,10 +411,15 @@ export class PetView {
             GLib.Source.remove(this._hoverCheckId);
             this._hoverCheckId = 0;
         }
+        if (this._dragGuardId) {
+            GLib.Source.remove(this._dragGuardId);
+            this._dragGuardId = 0;
+        }
         this._removeMessageTimeout();
     }
 
     _destroyAuxiliary() {
+        this._destroyQuickMenu();
         this._finishDrag();
         this._removeBubbleChrome();
         this._bubble.destroy();
@@ -400,12 +454,38 @@ export class PetView {
             can_focus: false,
             button_mask: St.ButtonMask.ONE,
             track_hover: true,
-            accessible_name: 'Abrir painel do Lúmen',
+            accessible_name: 'Lúmen. Enter abre o painel. Menu abre as ações rápidas.',
             style: 'background-color: transparent; border: none; padding: 0;',
         });
         target._delegate = this._dragDelegate;
         const draggable = DND.makeDraggable(target, {restoreOnSuccess: false});
-        target.connect('clicked', () => this._activate());
+        target.connect('clicked', () => {
+            const event = Clutter.get_current_event();
+            if (event?.type() === Clutter.EventType.BUTTON_RELEASE) {
+                const [x, y] = global.get_pointer();
+                const settings = Clutter.Settings.get_default();
+                if (!this._interactionPolicy.acceptPointerClick({
+                    x, y, time: event.get_time(),
+                    interval: settings.double_click_time,
+                    distance: settings.double_click_distance,
+                }))
+                    return;
+            }
+            this._activate();
+        });
+        target.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 3 && this._openQuickMenu())
+                return Clutter.EVENT_STOP;
+            return Clutter.EVENT_PROPAGATE;
+        });
+        target.connect('key-focus-in', () => {
+            if (!this._destroying)
+                this._focusRing.visible = true;
+        });
+        target.connect('key-focus-out', () => {
+            if (!this._destroying)
+                this._focusRing.visible = false;
+        });
         draggable.connect('drag-begin', () => {
             if (this._destroying)
                 return;
@@ -429,8 +509,20 @@ export class PetView {
             this._queueHoverCheck();
             return Clutter.EVENT_PROPAGATE;
         });
+        target.connect('motion-event', () => {
+            if (this._hovered)
+                this._queueHoverCheck();
+            return Clutter.EVENT_PROPAGATE;
+        });
         target.connect('key-press-event', (_actor, event) => {
             const key = event.get_key_symbol();
+            const shift = Boolean(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+            if (key === Clutter.KEY_Menu || (key === Clutter.KEY_F10 && shift))
+                return this._openQuickMenu(true) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+            if (key === Clutter.KEY_Escape) {
+                global.display.focus_default_window(event.get_time());
+                return Clutter.EVENT_STOP;
+            }
             if (![Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(key))
                 return Clutter.EVENT_PROPAGATE;
             this._activate();
@@ -439,8 +531,73 @@ export class PetView {
         return target;
     }
 
-    _activate() {
-        if (this._destroying)
+    _focusInteraction() {
+        if (this._destroying || !this._mouseEnabled || !this._presentationVisible)
+            return;
+        this._hitTargets.find(target => target.visible && target.can_focus)?.grab_key_focus();
+    }
+
+    _openQuickMenu(keyboard = false) {
+        if (this._destroying || !this._quickActionsEnabled || this._presentedState !== 'idle' ||
+            !this._interactionPolicy.canOpenMenu())
+            return false;
+        const options = this._onInteraction?.('quick-menu-request') ?? {};
+        if (!this._quickMenu) {
+            this._quickMenu = new PopupMenu.PopupMenu(this.actor, 0.5, St.Side.BOTTOM);
+            Main.uiGroup.add_child(this._quickMenu.actor);
+            this._quickMenu.actor.hide();
+            this._quickMenuManager = new PopupMenu.PopupMenuManager(this.actor);
+            this._quickMenuManager.addMenu(this._quickMenu);
+            for (const [id, label] of [
+                ['stop', 'Parar'], ['walk', 'Andar'], ['sit', 'Sentar'],
+                ['wave', 'Acenar'], ['pet', 'Carinho'],
+            ]) {
+                const item = this._quickMenu.addAction(label, () => {
+                    this._pendingQuickAction = id;
+                });
+                this._quickMenuItems.set(id, item);
+            }
+            this._quickMenu.connect('open-state-changed', (_menu, open) => {
+                this._interactionPolicy.menuOpen = open;
+                if (open) {
+                    this._onInteraction?.('quick-menu-open');
+                    if (this._panel.actor.visible)
+                        this.togglePanel();
+                } else {
+                    const action = this._pendingQuickAction;
+                    this._pendingQuickAction = null;
+                    if (!this._destroying)
+                        this._onInteraction?.('quick-menu-close', action);
+                }
+            });
+        }
+        this._quickMenuItems.get('walk').setSensitive(Boolean(options.walkingAllowed));
+        this._pendingQuickAction = null;
+        this._quickMenu.open();
+        if (keyboard)
+            this._quickMenu.actor.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
+        return this._quickMenu.isOpen;
+    }
+
+    _closeQuickMenu() {
+        this._pendingQuickAction = null;
+        if (this._quickMenu?.isOpen)
+            this._quickMenu.close();
+    }
+
+    _destroyQuickMenu() {
+        this._closeQuickMenu();
+        if (!this._quickMenu)
+            return;
+        this._quickMenuManager?.removeMenu(this._quickMenu);
+        this._quickMenu.destroy();
+        this._quickMenu = null;
+        this._quickMenuManager = null;
+        this._quickMenuItems.clear();
+    }
+
+    _activate(count = 1) {
+        if (this._destroying || !this._interactionPolicy.canClick(count))
             return;
         if (this._onInteraction)
             this._onInteraction('click');
@@ -471,6 +628,8 @@ export class PetView {
             const absolute = clipRectangleToMonitors({...rect, x: actorX + rect.x, y: actorY + rect.y}, monitors);
             return absolute ? {...absolute, x: absolute.x - actorX, y: absolute.y - actorY} : null;
         });
+        const focused = global.stage.get_key_focus();
+        const hadFocus = this._hitTargets.includes(focused);
         let largest = -1;
         for (let i = 0; i < clipped.length; i++) {
             if (clipped[i] && (largest < 0 ||
@@ -497,6 +656,9 @@ export class PetView {
                 this._appliedHitboxes[i] = rect;
             }
         }
+        if (hadFocus && largest >= 0 && focused !== this._hitTargets[largest] &&
+            this._hitTargets[largest].can_focus)
+            this._hitTargets[largest].grab_key_focus();
     }
 
     _queueHoverCheck() {
@@ -513,20 +675,27 @@ export class PetView {
             const hovered = this._mouseEnabled && this._presentationVisible && !this._dragging &&
                 this._hitTargets.some(target => target.visible && target.hover) &&
                 containsSpritePoint(this._hitboxState, this._displaySize, pointerX - x, pointerY - y);
-            this._setHovered(hovered);
+            const direction = getGazeDirection(pointerX, x + this._spriteX, this._displaySize);
+            this._setHovered(hovered, direction);
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _setHovered(hovered) {
+    _setHovered(hovered, direction = 'center') {
         if (this._destroying)
             return;
-        if (this._hovered === hovered)
+        if (this._hovered === hovered) {
+            if (hovered && this._gazeDirection !== direction) {
+                this._gazeDirection = direction;
+                this._onInteraction?.('hover-direction', direction);
+            }
             return;
+        }
         this._hovered = hovered;
+        this._gazeDirection = hovered ? direction : 'center';
         if (!hovered && this._renderState && this._hitboxState !== this._renderState)
             this._syncHitboxes(this._renderState);
-        this._onInteraction?.(hovered ? 'hover' : 'hover-end');
+        this._onInteraction?.(hovered ? 'hover' : 'hover-end', this._gazeDirection);
     }
 
     _createDragActor() {
@@ -612,6 +781,12 @@ export class PetView {
     _startDrag() {
         if (this._destroying || !this.actor)
             return;
+        if (!this._interactionPolicy.beginDrag())
+            return;
+        if (this._dragGuardId) {
+            GLib.Source.remove(this._dragGuardId);
+            this._dragGuardId = 0;
+        }
         this._dragging = true;
         this._dragContent = this._spriteActor?.content;
         this._dragMirror = this._visibleFrameMirrorX;
@@ -621,7 +796,17 @@ export class PetView {
     }
 
     _finishDrag() {
+        const wasDragging = this._dragging;
         this._dragging = false;
+        this._interactionPolicy.endDrag();
+        if (wasDragging && !this._destroying && !this._dragGuardId) {
+            // The button release may still emit clicked after drag-end.
+            this._dragGuardId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._dragGuardId = 0;
+                this._interactionPolicy.releaseClickGuard();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         this._dragContent = null;
         this._dragMirror = null;
         if (!this._destroying && this.actor)
@@ -760,7 +945,7 @@ export class PetView {
         this._renderState = renderState;
         // Keep the original silhouette while looking at the pointer. Otherwise
         // the pose change itself can move the hit area out from under it.
-        if (renderState !== this._hitboxState && !(this._hovered && renderState === 'looking'))
+        if (renderState !== this._hitboxState && !(this._hovered && ['looking', 'gaze-left', 'gaze-right'].includes(renderState)))
             this._syncHitboxes(renderState);
         if (!frame) {
             this._spriteActor.visible = false;
