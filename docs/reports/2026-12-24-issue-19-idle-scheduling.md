@@ -21,9 +21,11 @@ O limite geral de duração é de 18 s. Uma ação estacionária marcada para re
 
 Alterar frequência durante uma ação preserva seu prazo. Alterar a frequência em repouso substitui a fonte pendente. A desativação, as pausas e a destruição invalidam callbacks antigos. A extensão mantém o controle de caminhada separado das demais ações espontâneas.
 
+As sequências sem loop de alongamento e carinho usam a duração da ação como linha do tempo. Os atrasos entre quadros são proporcionais ao manifesto, e o último quadro permanece até o controlador encerrar ou interromper a ação. Ao reativar animações, a apresentação usa o tempo decorrido desde o início da ação. Se o ponteiro entrou durante uma ação, o hover pode começar ao término sem exigir uma nova entrada.
+
 ## Verificação
 
-`./tests/run-all.sh` passou com 24 arquivos GJS e o schema estrito. `tests/idle-scheduling.test.js` usa relógio e fonte de aleatoriedade injetáveis para verificar limites de pesos, intervalos, duração máxima, cooldown sem despertares periódicos, repetição, pausa, urgência, troca de preferências, callbacks antigos e reprodução com a mesma semente. `tests/behavior-controller.test.js` e `tests/pet-controller.test.js` cobrem retomada, prioridade entre agentes e limpeza da integração.
+`./tests/run-all.sh` passou com 25 arquivos GJS e o schema estrito. `tests/idle-scheduling.test.js` usa relógio e fonte de aleatoriedade injetáveis para verificar limites de pesos, intervalos, duração máxima, cooldown sem despertares periódicos, repetição, pausa, urgência, troca de preferências, callbacks antigos e reprodução com a mesma semente. `tests/behavior-animation.test.js` integra os controladores para verificar o prazo visual de alongamento e carinho, hover, interrupção e alternância de animações. `tests/behavior-controller.test.js` e `tests/pet-controller.test.js` cobrem retomada, prioridade entre agentes e limpeza da integração.
 
 Os testes de relógio não avaliam a percepção visual de naturalidade. Para essa avaliação, use o [roteiro do companion](../development.md#smoke-test-do-companion-autônomo) em uma sessão GNOME/Wayland e observe períodos de repouso, ações e interrupções.
 

@@ -179,7 +179,7 @@ export class PetView {
         if (this._destroying)
             return;
         this._autonomousAction = action;
-        this._animation.setState(action?.animation ?? this._agentState);
+        this._animation.setAutonomousAction(action, this._agentState);
         this._updateSleepEffect();
     }
 

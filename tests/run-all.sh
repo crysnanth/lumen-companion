@@ -18,6 +18,7 @@ test_files=(
     tests/agent-adapters.test.js
     tests/animation-controller.test.js
     tests/autonomous-walker.test.js
+    tests/behavior-animation.test.js
     tests/behavior-controller.test.js
     tests/bubble-position.test.js
     tests/claude-hook-mapper.test.js

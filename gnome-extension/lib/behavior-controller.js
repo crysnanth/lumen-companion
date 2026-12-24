@@ -64,6 +64,7 @@ export class BehaviorController {
         this._timerGeneration = 0;
         this._activeAction = null;
         this._actionStartedAt = 0;
+        this._hovered = false;
         this._suspendedAction = null;
         this._agentState = 'idle';
         this._enabled = true;
@@ -183,6 +184,9 @@ export class BehaviorController {
     // Hover lasts for the pointer's stay over the pet and never interrupts a
     // deliberate action or an agent's state.
     setHovered(hovered) {
+        if (this._destroyed)
+            return;
+        this._hovered = Boolean(hovered);
         if (!hovered) {
             if (this._activeAction?.id === 'hover') {
                 this._clearTimer();
@@ -323,6 +327,10 @@ export class BehaviorController {
             return;
         this._scheduleTimer(durationMs, () => {
             this._finishAction();
+            // The pointer may have entered during a deliberate action. No
+            // second enter event is guaranteed when that action finishes.
+            if (this._hovered && this._canAct(true))
+                this.setHovered(true);
             this._scheduleNext();
         });
     }
