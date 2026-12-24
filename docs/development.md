@@ -102,7 +102,7 @@ O [relatório da issue #15](reports/2026-12-24-issue-15-behavior.md) descreve a 
 1. Em **Comportamento**, confirme ações espontâneas ligadas, caminhada desligada e conversas espontâneas desligadas no padrão. Habilite caminhada e teste velocidades lenta/normal/rápida; o mascote deve permanecer na área útil e salvar a posição ao parar.
 2. Com dois monitores adjacentes em cada disposição disponível, habilite **Explorar todos os monitores** e observe a travessia lateral/vertical. Remova ou rearranje um monitor durante a caminhada e confirme que o personagem reaparece numa posição válida.
 3. Arraste o personagem durante o movimento; confirme que o clone continua arrastável, o movimento para sem salto e a posição final persiste. Abrir o painel também pausa a caminhada.
-4. Ative **Conversas locais espontâneas**, clique no mascote e escolha cada ação. Confirme que nenhuma resposta ou comando é enviado a um agente. Desative **Interações com o mouse** e confirme que o ator deixa de capturar clique/arraste.
+4. Ative **Conversas locais**, clique no mascote e escolha cada ação. Confirme que nenhuma resposta ou comando é enviado a um agente. Desative **Interações com o mouse** e confirme que o ator deixa de capturar clique/arraste.
 5. Envie eventos simulados `approval_required`, `input_required`, `task_failed` e depois um evento terminal correlacionado. Os avisos devem interromper a autonomia, identificar fonte/sessão, persistir até resolução e orientar a resposta na interface original.
 6. Teste **Modo discreto**, **Reduzir movimentos**, animações desativadas e ocultação em tela cheia. Confirme que não há caminhadas inesperadas e que a extensão restaura tudo após alternar as opções.
 7. Desabilite/reabilite a extensão repetidamente durante cada ação. Confirme ausência de timers, overlays e sinais órfãos e que cliques fora das hitboxes passam aos aplicativos.
@@ -126,3 +126,5 @@ O formato dos arquivos, metadados e procedimentos para novas aparências está e
 O [relatório da issue #20](reports/2026-12-24-issue-20-interactions.md) descreve os gestos, as ações rápidas e o roteiro de validação por teclado e click-through.
 
 O [relatório da issue #21](reports/2026-12-24-issue-21-bubbles.md) descreve a apresentação responsiva, a política de persistência e o roteiro de verificação dos balões.
+
+O [relatório da issue #22](reports/2026-12-24-issue-22-local-dialogues.md) descreve o catálogo, os cooldowns e o monitor de inatividade. Para testar convites, habilite **Conversas locais** e **Conversas ocasionais em repouso**, escolha a espera e aguarde um período de inatividade sem tarefas de agentes.

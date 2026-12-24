@@ -56,3 +56,9 @@ export function canReplaceBubble(current, currentOwner, nextOwner) {
         return false;
     return !(currentOwner === 'local' && current.kind === 'question' && nextOwner === 'local');
 }
+
+export function getBubbleTimeoutMs(message, requested = null) {
+    if (message?.persistent)
+        return null;
+    return Number.isFinite(requested) && requested > 0 ? Math.min(60000, Math.ceil(requested)) : 5000;
+}

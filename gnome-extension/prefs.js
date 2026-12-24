@@ -273,11 +273,31 @@ export default class LumenPetPreferences extends ExtensionPreferences {
         interaction.add(quickActionsRow);
 
         const dialogueRow = new Adw.SwitchRow({
-            title: 'Conversas locais espontâneas',
-            subtitle: 'Mostra um convite curto ao clicar; nenhuma rede ou IA é usada.',
+            title: 'Conversas locais',
+            subtitle: 'Oferece perguntas roteirizadas ao clicar. Nenhuma rede ou IA é usada.',
         });
         settings.bind('spontaneous-dialogue-enabled', dialogueRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         interaction.add(dialogueRow);
+
+        const idleDialogueRow = new Adw.SwitchRow({
+            title: 'Conversas ocasionais em repouso',
+            subtitle: 'Permite convites após inatividade do usuário, quando não há tarefas de agentes.',
+        });
+        settings.bind('idle-dialogues-enabled', idleDialogueRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        settings.bind('spontaneous-dialogue-enabled', idleDialogueRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        interaction.add(idleDialogueRow);
+
+        const idleFrequencyRow = new Adw.ComboRow({
+            title: 'Espera para conversas em repouso',
+            model: Gtk.StringList.new(['20 minutos', '10 minutos', '5 minutos']),
+        });
+        idleFrequencyRow.selected = Math.min(2, Math.max(0, settings.get_int('idle-dialogue-frequency')));
+        idleFrequencyRow.connect('notify::selected', () => {
+            if (idleFrequencyRow.selected <= 2)
+                settings.set_int('idle-dialogue-frequency', idleFrequencyRow.selected);
+        });
+        settings.bind('idle-dialogues-enabled', idleFrequencyRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        interaction.add(idleFrequencyRow);
 
         const reducedMotionRow = new Adw.SwitchRow({
             title: 'Reduzir movimentos',

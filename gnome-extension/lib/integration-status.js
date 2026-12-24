@@ -12,8 +12,11 @@ export function getLastEventSettingKey(source) {
     return LAST_EVENT_KEYS[normalizeIntegrationSource(source)] ?? null;
 }
 
-export function shouldShowIntegrationTestFeedback(snapshot) {
-    return snapshot?.persistent !== true && !PERSISTENT_NOTIFICATION_STATES.has(snapshot?.state);
+export function shouldShowIntegrationTestFeedback(snapshot, localDialogueActive = false) {
+    // An invitation owns its expiry callback, which releases the behavior pause.
+    // Keep that bubble alive until the dialogue finishes or is preempted.
+    return !localDialogueActive && snapshot?.persistent !== true &&
+        !PERSISTENT_NOTIFICATION_STATES.has(snapshot?.state);
 }
 
 /** Keep the latest kind promptly while coalescing repetitive progress events. */

@@ -34,6 +34,7 @@ test_files=(
     tests/hover-recovery.test.js
     tests/idle-scheduling.test.js
     tests/integration-preferences.test.js
+    tests/local-dialogues.test.js
     tests/integration-status.test.js
     tests/interactions.test.js
     tests/monitor-geometry.test.js
