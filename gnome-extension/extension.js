@@ -159,7 +159,7 @@ export default class LumenPetExtension extends Extension {
                 ['codex_cli', 'claude_code'].includes(event.source) &&
                 typeof event.test_id === 'string' && event.test_id.length > 0) {
                 const snapshot = this._controller.getSnapshot();
-                const showFeedback = shouldShowIntegrationTestFeedback(snapshot);
+                const showFeedback = shouldShowIntegrationTestFeedback(snapshot, this._dialogueActive);
                 if (showFeedback)
                     this._pet.showMessage('Teste recebido', 'A comunicação com o Lúmen está funcionando.');
                 return {
@@ -167,7 +167,7 @@ export default class LumenPetExtension extends Extension {
                     state: snapshot.state,
                     reason: showFeedback
                         ? 'integration test received'
-                        : 'integration test received; persistent notification preserved',
+                        : 'integration test received; current dialogue or notification preserved',
                 };
             }
             if (!this._integrationConfig.isEventEnabled(event?.source))
@@ -299,6 +299,8 @@ export default class LumenPetExtension extends Extension {
         }
         // Stop producers before disposing the view. The Shell may destroy
         // actors while its shutdown signal is running a nested main loop.
+        this._idleDialogueMonitor?.destroy();
+        this._idleDialogueMonitor = null;
         this._dialogueTimeout?.cancel();
         this._controller?.destroy();
         this._controller = null;

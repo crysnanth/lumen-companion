@@ -33,6 +33,10 @@ for (const state of ['approval_required', 'input_required', 'failed']) {
 }
 assert(shouldShowIntegrationTestFeedback({state: 'working', persistent: false}),
     'test feedback can appear when no persistent notification is active');
+assert(!shouldShowIntegrationTestFeedback({state: 'idle'}, true),
+    'test feedback cannot replace a local invitation or question');
+assert(shouldShowIntegrationTestFeedback({state: 'idle'}, false),
+    'test feedback is available again after the local dialogue ends');
 
 const now = Date.parse('2026-10-24T20:00:00Z');
 const recentSameKind = `${new Date(now - 30_000).toISOString()}\tworking`;

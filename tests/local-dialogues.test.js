@@ -3,6 +3,7 @@ import {DialogueTimeout} from '../gnome-extension/lib/dialogue-timeout.js';
 import {BehaviorController} from '../gnome-extension/lib/behavior-controller.js';
 import {DIALOGUE_CATALOG, DialogueController, isLocalDialogueBehavior} from '../gnome-extension/lib/dialogue-controller.js';
 import {IdleDialogueMonitor} from '../gnome-extension/lib/idle-dialogue-monitor.js';
+import {shouldShowIntegrationTestFeedback} from '../gnome-extension/lib/integration-status.js';
 
 function assert(condition, message) {
     if (!condition)
@@ -104,6 +105,30 @@ alreadyIdle.fire('idle');
 assert(immediate === 1, 'a later idle episode is eligible');
 resumed.destroy();
 
+// Disabling the extension can happen with both Mutter watches outstanding.
+// A later enable must own only its new watches, even if old callbacks arrive.
+const sharedMonitor = new FakeIdleMonitor();
+let cyclePrompts = 0;
+const previous = new IdleDialogueMonitor(sharedMonitor, () => cyclePrompts++);
+previous.configure(true, 60000);
+sharedMonitor.fire('idle');
+const oldCallbacks = [...sharedMonitor.watches].map(([id, watch]) => [id, watch.callback]);
+assert(oldCallbacks.length === 2 && cyclePrompts === 1, 'idle and activity watches exist before disable');
+previous.destroy();
+previous.destroy();
+assert(sharedMonitor.watches.size === 0, 'disable removes idle and activity watches idempotently');
+const next = new IdleDialogueMonitor(sharedMonitor, () => cyclePrompts++);
+next.configure(true, 120000);
+for (const [id, callback] of oldCallbacks)
+    callback(sharedMonitor, id);
+assert(sharedMonitor.watches.size === 1 && cyclePrompts === 1,
+    'old callbacks cannot affect the newly enabled monitor');
+sharedMonitor.fire('idle');
+assert(cyclePrompts === 2 && sharedMonitor.watches.size === 2,
+    'the newly enabled monitor uses its own idle and activity watches');
+next.destroy();
+assert(sharedMonitor.watches.size === 0, 'the second disable removes all watches');
+
 const behavior = new BehaviorController(() => {}, {schedule: () => 1, cancel: () => {}});
 assert(behavior.canStartIdleDialogue, 'idle dialogue can start when the pet is free');
 behavior.setHovered(true);
@@ -196,9 +221,19 @@ const invitationTimeout = new DialogueTimeout({
     },
 });
 invitationTimeout.start(getBubbleTimeoutMs(invitation, 20000));
+// The integration-test event must preserve the invitation's expiry callback.
+// Replacing it would remove that callback and leave the behavior paused.
+assert(!shouldShowIntegrationTestFeedback({state: 'idle'}, local.hasActiveDialogue),
+    'an integration test preserves the active invitation');
+assert(!petBehavior.canStartIdleDialogue, 'the invitation keeps behavior paused while visible');
 invitationClock.advance(20000);
 assert(pending && !local.hasActiveDialogue && petBehavior.canStartIdleDialogue,
-    'an unanswered invitation expires and releases the dialogue pause');
+    'the preserved invitation expires and releases the dialogue pause');
+assert(shouldShowIntegrationTestFeedback({state: 'idle'}, local.hasActiveDialogue),
+    'integration-test feedback is available after the invitation expires');
+invitationClock.advance(10000);
+assert(local.start({source: 'idle'}), 'a later idle invitation can start after cooldown');
+local.cancel();
 invitationTimeout.cancel();
 petBehavior.destroy();
 assert(invitationClock.timers.size === 0, 'invitation cleanup leaves no sources');
