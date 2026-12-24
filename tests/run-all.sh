@@ -28,6 +28,7 @@ test_files=(
     tests/dialogue-timeout.test.js
     tests/event-transport.test.js
     tests/hook-installer.test.js
+    tests/idle-scheduling.test.js
     tests/integration-preferences.test.js
     tests/integration-status.test.js
     tests/monitor-geometry.test.js
