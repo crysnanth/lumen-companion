@@ -26,7 +26,7 @@ Os nomes são sensíveis a maiúsculas e minúsculas. Os campos desconhecidos s�
 | `title` | Não | String; limitada a 80 caracteres. Sem título, a interface usa o padrão do evento ou fica sem título. |
 | `message` | Não | String; limitada a 200 caracteres. |
 
-O JSON serializado deve ocupar no máximo **4096 bytes em UTF-8**. Caracteres multibyte contam pelo tamanho codificado, não pelo número de caracteres. Campos `title` e `message` que não sejam strings são rejeitados; valores longos são truncados. Texto recebido é exibido como texto e nunca executado.
+O JSON serializado deve ocupar no máximo **4096 bytes em UTF-8**. Caracteres multibyte contam pelo tamanho codificado, não pelo número de caracteres. Campos `title` e `message` que não sejam strings são rejeitados; valores longos são truncados. A interface usa títulos e resumos locais por tipo de evento e origem. Títulos e mensagens recebidos permanecem no estado interno e não são apresentados nem executados.
 
 As preferências também enviam `integration_test` com `test_id` ao serviço local para confirmar a comunicação. A extensão trata esse tipo à parte: mostra uma confirmação temporária no mascote, retorna `accepted: true` e não o encaminha à máquina de estados das tarefas. O teste não executa hooks nem altera dados do agente.
 
@@ -46,7 +46,7 @@ As preferências também enviam `integration_test` com `test_id` ao serviço loc
 
 `idle`, `task_completed`, `task_failed` e `task_interrupted` não são equivalentes. `task_completed` declara sucesso; `task_failed` declara falha; `task_interrupted` declara interrupção; `idle` apenas limpa o estado ativo sem afirmar um resultado. Se o hook do agente não fornece o resultado, o adaptador deve enviar `idle`, nunca inferir sucesso.
 
-Quando há várias tarefas, a maior prioridade fica visível; empates favorecem o evento mais recente. O painel também lista até quatro tarefas ativas com agente, sessão, estado e resumo, mantendo cada identidade separada. Eventos de encerramento afetam somente a combinação `source` + `session_id` + `task_id` correspondente. Estados persistentes como `approval_required` não são substituídos por atividade de prioridade menor; só um evento terminal correlacionado encerra a espera.
+Quando há várias tarefas, a maior prioridade fica visível; empates favorecem o evento mais recente. O painel também lista até quatro tarefas ativas com agente, sessão local, estado e resumo, mantendo cada identidade separada. O número da sessão é atribuído localmente e não corresponde a um identificador do aplicativo. Eventos de encerramento afetam somente a combinação `source` + `session_id` + `task_id` correspondente. Estados persistentes como `approval_required` não são substituídos por atividade de prioridade menor; só um evento terminal correlacionado encerra a espera.
 
 Falhas ficam em destaque por até cinco minutos para cobrir hooks terminais perdidos. Depois desse prazo, a falha é removida automaticamente; atividades, perguntas e permissões não expiram por tempo e continuam aguardando seu evento terminal correlacionado. A preferência de agente definida nas preferências restringe a origem acompanhada; no modo automático, a prioridade do evento escolhe o destaque.
 

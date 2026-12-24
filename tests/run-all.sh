@@ -16,6 +16,7 @@ fi
 
 test_files=(
     tests/agent-adapters.test.js
+    tests/attention-bubbles.test.js
     tests/animation-controller.test.js
     tests/autonomous-walker.test.js
     tests/behavior-animation.test.js
