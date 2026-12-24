@@ -18,8 +18,31 @@ const ATTENTION = Object.freeze({
     },
 });
 
+const STATUS = Object.freeze({
+    idle: {title: 'Ocioso', message: 'Nenhuma tarefa ativa.'},
+    working: {title: 'Trabalhando', message: 'A tarefa está em execução.'},
+    thinking: {title: 'Pensando', message: 'O agente está preparando a resposta.'},
+    approval_required: ATTENTION.approval_required,
+    input_required: ATTENTION.input_required,
+    failed: {title: 'Erro na tarefa', message: 'O agente informou uma falha. Confira a interface original.'},
+    completed: {title: 'Tarefa concluída', message: 'O agente informou a conclusão da tarefa.'},
+});
+
+export function getSafeAgentSource(source) {
+    if (!Object.hasOwn(AGENT_NAMES, source))
+        return null;
+    return source === 'codex' ? 'codex_cli' : source;
+}
+
 export function getAgentName(source) {
-    return Object.hasOwn(AGENT_NAMES, source) ? AGENT_NAMES[source] : 'Agente';
+    return AGENT_NAMES[getSafeAgentSource(source)] ?? 'Agente';
+}
+
+export function getAgentPresentation(source, state) {
+    const status = Object.hasOwn(STATUS, state) ? STATUS[state] : null;
+    if (!status)
+        return {title: getAgentName(source), message: 'Estado do agente indisponível.'};
+    return {title: `${getAgentName(source)} — ${status.title}`, message: status.message};
 }
 
 export function isAttentionState(state) {
@@ -29,12 +52,11 @@ export function isAttentionState(state) {
 export function getAttentionPresentation(source, state) {
     if (!isAttentionState(state))
         return null;
-    const name = getAgentName(source);
+    const presentation = getAgentPresentation(source, state);
     const location = source === 'codex' || source === 'codex_cli' ? 'ao terminal do Codex CLI' :
         source === 'claude_code' ? 'ao terminal ou à janela do Claude Code' : 'ao aplicativo ou terminal do agente';
     return {
-        title: `${name} — ${ATTENTION[state].title}`,
-        message: ATTENTION[state].message,
+        ...presentation,
         guidance: `Volte ${location} em que esta sessão está aberta e responda ao pedido exibido ali. ` +
             'Se houver várias sessões, confira o pedido em cada uma.',
     };

@@ -60,17 +60,17 @@ const completionText = 'Q'.repeat(200);
 controller.handleEvent({...event, session_id: longSessionId, task_id: 'finished', kind: 'task_completed',
     timestamp: '2026-10-24T12:00:03Z', title: 'Concluída', message: completionText});
 const completionBubble = calls.filter(call => call[0] === 'show').at(-1);
-assert(completionBubble[2] === completionText && completionBubble[5].includes(longSessionId),
-    'long session metadata does not truncate or hide the complete completion question/message');
-assert(!completionBubble[2].includes(longSessionId), 'session metadata is not prefixed into the message text');
-assert(completionBubble[5] === `Sessão ${longSessionId}` && !completionBubble[5].includes('responda'),
-    'completed tasks show neutral session metadata without asking for a response');
+assert(completionBubble[1].includes('Tarefa concluída') && !completionBubble[2].includes(completionText) &&
+    completionBubble[5].startsWith('Sessão local ') && !completionBubble[5].includes(longSessionId),
+    'completion uses local text and an opaque label instead of payload text and IDs');
+assert(!completionBubble[5].includes('responda'), 'completion metadata does not ask for a response');
 
 controller.handleEvent({...event, session_id: longSessionId, task_id: 'failed', kind: 'task_failed',
     timestamp: '2026-10-24T12:00:04Z', title: 'Falhou', message: 'Falha no agente'});
 const failureBubble = calls.filter(call => call[0] === 'show').at(-1);
-assert(failureBubble[5] === `Sessão ${longSessionId}`,
-    'failed tasks use neutral session metadata');
+assert(failureBubble[1].includes('Erro na tarefa') && failureBubble[2].includes('interface original') &&
+    failureBubble[5].startsWith('Sessão local ') && !failureBubble[5].includes(longSessionId),
+    'failed tasks use local text and opaque session metadata');
 
 const expiryCalls = [];
 const expiryView = {

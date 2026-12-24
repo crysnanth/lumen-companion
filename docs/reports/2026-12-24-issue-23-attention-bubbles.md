@@ -4,7 +4,7 @@ A issue [#23](https://github.com/crysnanth/lumen-companion/issues/23) apresenta 
 
 ## Identidade e privacidade
 
-O balão identifica Codex CLI ou Claude Code e distingue permissão de resposta. A origem é a informada pelo emissor do evento. Sessões recebem números locais durante sua atividade, sem exibir IDs, títulos, mensagens ou nomes de ferramentas recebidos nos pedidos de atenção. O painel usa os mesmos números e resumos seguros. Fontes desconhecidas aparecem como **Agente**.
+O balão identifica Codex CLI ou Claude Code e distingue permissão de resposta. A origem é a informada pelo emissor do evento. Sessões recebem números locais durante sua atividade, sem exibir IDs, títulos, mensagens ou nomes de ferramentas recebidos. O painel usa os mesmos números e resumos locais para todos os estados, incluindo tarefas concorrentes. Os balões de falha e conclusão também usam texto local e números de sessão. Fontes desconhecidas aparecem como **Agente**.
 
 Os hooks documentados do [Codex](https://developers.openai.com/codex/hooks/) e do [Claude Code](https://code.claude.com/docs/en/hooks) fornecem identificadores de sessão e outros dados do evento. Os adaptadores atuais não estabelecem um vínculo verificável entre a sessão e uma janela do GNOME. Por isso, **Ver onde responder** expande instruções locais para voltar ao terminal ou à janela original. Em caso de várias sessões do mesmo agente, o usuário precisa conferir o pedido nas interfaces abertas. Nenhum comando, caminho ou identificador recebido é usado para abrir uma janela. O número local não permite localizar uma janela por conta própria.
 

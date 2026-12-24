@@ -1,4 +1,4 @@
-import {getAgentName, getAttentionPresentation} from './agent-attention.js';
+import {getAgentName, getAgentPresentation} from './agent-attention.js';
 
 const STATE_LABELS = {
     idle: 'Ocioso',
@@ -51,8 +51,7 @@ export function formatPanelSnapshot(snapshot, width) {
         const heading = `${tasks.length} tarefa(s) · destaque: ${highlightedState}`;
         lines.push(shorten(heading, maxLineCharacters));
         for (const task of tasks.slice(0, MAX_VISIBLE_TASKS)) {
-            const attention = getAttentionPresentation(task.source, task.state);
-            const description = attention?.message || task.message || task.title || 'Atividade em andamento';
+            const description = getAgentPresentation(task.source, task.state).message;
             const agentSession = `${getAgentName(task.source)} · ${task.session_label || 'Sessão local'}`;
             lines.push(shorten(agentSession, maxLineCharacters));
             const taskState = PANEL_STATE_LABELS[task.state] ?? 'Desconhecido';

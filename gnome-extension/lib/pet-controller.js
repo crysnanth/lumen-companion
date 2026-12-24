@@ -1,11 +1,11 @@
 import GLib from 'gi://GLib';
 
 import {PetStateMachine} from './state-machine.js';
-import {AgentSessionLabels, getAttentionPresentation, isAttentionState} from './agent-attention.js';
+import {
+    AgentSessionLabels, getAgentPresentation, getAttentionPresentation, getSafeAgentSource, isAttentionState,
+} from './agent-attention.js';
 
 const NOTIFICATION_STATES = new Set([
-    'approval_required',
-    'input_required',
     'failed',
     'completed',
 ]);
@@ -133,17 +133,18 @@ export class PetController {
             return;
         const view = this._view;
         const snapshot = this._stateMachine.getSnapshot();
+        // Completion removes the task from the snapshot. Capture its existing
+        // label before pruning so its final bubble keeps the same identity.
+        const notificationSource = result.source ?? snapshot.source;
+        const notificationSession = result.session_id ?? snapshot.session_id;
+        const notificationLabel = NOTIFICATION_STATES.has(result.state)
+            ? this._sessionLabels.label(notificationSource, notificationSession) : null;
         this._sessionLabels.retain(snapshot.tasks);
-        const panelTasks = snapshot.tasks.map(task => {
-            const attention = getAttentionPresentation(task.source, task.state);
-            return {
-                source: task.source,
-                state: task.state,
-                session_label: this._sessionLabels.label(task.source, task.session_id),
-                title: attention?.title ?? task.title,
-                message: attention?.message ?? task.message,
-            };
-        });
+        const panelTasks = snapshot.tasks.map(task => ({
+            source: getSafeAgentSource(task.source),
+            state: task.state,
+            session_label: this._sessionLabels.label(task.source, task.session_id),
+        }));
         view.updatePanel({state: snapshot.state, tasks: panelTasks});
         // A terminal event for an unrelated task can leave the agent idle.
         // Preserve the current autonomous presentation in that case. The
@@ -158,18 +159,9 @@ export class PetController {
         }
         this._attention = null;
         if (NOTIFICATION_STATES.has(result.state)) {
-            const source = result.source ?? snapshot.source;
-            const sourceName = source === 'codex_cli' ? 'Codex CLI' :
-                source === 'claude_code' ? 'Claude Code' : source;
-            const task = snapshot.tasks?.find(item => item.source === source &&
-                item.task_id === result.task_id && item.session_id === result.session_id);
-            const sessionId = result.session_id ?? task?.session_id;
-            const title = source ? `${sourceName} — ${result.title}` : result.title;
-            let metadata = '';
-            if (sessionId)
-                metadata = `Sessão ${sessionId}`;
+            const text = getAgentPresentation(notificationSource, result.state);
             const kind = result.state === 'failed' ? 'error' : 'casual';
-            view.showMessage(title, result.message, result.persistent, [], metadata, {kind, owner: 'agent'});
+            view.showMessage(text.title, text.message, result.persistent, [], notificationLabel, {kind, owner: 'agent'});
         } else {
             view.hideMessage('agent');
         }

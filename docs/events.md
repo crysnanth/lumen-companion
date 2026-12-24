@@ -26,7 +26,7 @@ Os nomes são sensíveis a maiúsculas e minúsculas. Os campos desconhecidos s�
 | `title` | Não | String; limitada a 80 caracteres. Sem título, a interface usa o padrão do evento ou fica sem título. |
 | `message` | Não | String; limitada a 200 caracteres. |
 
-O JSON serializado deve ocupar no máximo **4096 bytes em UTF-8**. Caracteres multibyte contam pelo tamanho codificado, não pelo número de caracteres. Campos `title` e `message` que não sejam strings são rejeitados; valores longos são truncados. Texto recebido é tratado como texto e nunca executado. Para pedidos de permissão e resposta, a interface usa resumos locais por tipo de evento e origem, sem mostrar o título ou a mensagem recebidos.
+O JSON serializado deve ocupar no máximo **4096 bytes em UTF-8**. Caracteres multibyte contam pelo tamanho codificado, não pelo número de caracteres. Campos `title` e `message` que não sejam strings são rejeitados; valores longos são truncados. A interface usa títulos e resumos locais por tipo de evento e origem. Títulos e mensagens recebidos permanecem no estado interno e não são apresentados nem executados.
 
 As preferências também enviam `integration_test` com `test_id` ao serviço local para confirmar a comunicação. A extensão trata esse tipo à parte: mostra uma confirmação temporária no mascote, retorna `accepted: true` e não o encaminha à máquina de estados das tarefas. O teste não executa hooks nem altera dados do agente.
 
