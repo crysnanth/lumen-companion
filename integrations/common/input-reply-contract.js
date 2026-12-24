@@ -13,6 +13,12 @@ function identifier(value) {
         value === value.trim() && !/[\u0000-\u001F\u007F]/.test(value);
 }
 
+function requestIdentifier(value) {
+    // JSON-RPC permits integer and string IDs. Keep their types distinct and
+    // reject numbers that JavaScript cannot represent without losing precision.
+    return identifier(value) || Number.isSafeInteger(value);
+}
+
 function onlyKeys(value, keys) {
     return record(value) && Object.keys(value).every(key => keys.includes(key));
 }
@@ -20,10 +26,10 @@ function onlyKeys(value, keys) {
 function validIdentity(value) {
     return record(value) && typeof value.source === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value.source) &&
         identifier(value.connection_id) && identifier(value.session_id) && identifier(value.task_id) &&
-        identifier(value.request_id);
+        requestIdentifier(value.request_id);
 }
 
-/** A request ID is scoped to its host connection, source, session and task. */
+/** A typed request ID is scoped to its host connection, source, session and task. */
 export function getInputRequestKey(value) {
     return validIdentity(value)
         ? JSON.stringify([value.source, value.connection_id, value.session_id, value.task_id, value.request_id])

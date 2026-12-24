@@ -73,6 +73,20 @@ assert(reserve({request: {...request, connection_id: 'connection-b'},
     'IDs reused by a different verified host connection remain independent');
 assert(getInputRequestKey({...identity, request_id: ''}) === null, 'missing request identity cannot be keyed');
 
+const numericRequest = {...request, request_id: 7};
+const numericCommand = {...command, request_id: 7};
+const stringRequest = {...request, request_id: '7'};
+const stringCommand = {...command, request_id: '7'};
+assert(getInputRequestKey(numericRequest) !== getInputRequestKey(stringRequest), 'numeric and string IDs have distinct keys');
+rejected(reserve({request: numericRequest, command: stringCommand}), 'identity_mismatch');
+assert(reserve({request: numericRequest, command: numericCommand}).ok &&
+    reserve({request: stringRequest, command: stringCommand}).ok, 'typed IDs reserve independently on the same connection');
+rejected(reserve({request: numericRequest, command: numericCommand}), 'duplicate');
+rejected(reserve({request: stringRequest, command: stringCommand}), 'duplicate');
+for (const requestId of [7.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity])
+    rejected(reserve({request: {...request, request_id: requestId}, command: {...command, request_id: requestId}}),
+        'invalid_request');
+
 const choiceRequest = {...request, request_id: 'choice', response: {
     type: 'choice', multiple: false, option_ids: ['one', 'two'],
 }};
