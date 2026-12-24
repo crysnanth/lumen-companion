@@ -13,6 +13,8 @@ O repouso é representado por `null`. Caminhar, observar, sentar e dormir possue
 - Observar, sentar e dormir podem retomar o tempo restante após um novo intervalo ocioso, se a interrupção tiver ocorrido há até 60 segundos. Uma pausa do usuário, desativação da autonomia, ação desabilitada ou nova interação descarta a retomada. Caminhada e ações breves começam novamente apenas pela seleção normal, sem reutilizar um trajeto antigo.
 - A ação ativa e o agendamento de ociosidade compartilham uma única fonte. A geração da fonte impede que um callback antigo altere um agendamento posterior. A destruição cancela a fonte e não permite novos agendamentos.
 - A expiração de falhas usa um único timeout para o prazo mais próximo. Sem falhas pendentes, o controlador não mantém fonte de expiração. Resolução ou remoção de uma falha recalcula o prazo.
+- Eventos terminais de outra tarefa que mantêm o estado efetivo em `idle` preservam a apresentação da ação ativa. Um alerta efetivo continua cancelando a ação e assumindo a apresentação.
+- Quando todas as ações estão desabilitadas, não há fonte de ociosidade. Habilitar uma ação volta a avaliar o agendamento.
 
 ## Verificação
 
@@ -22,7 +24,7 @@ O repouso é representado por `null`. Caminhar, observar, sentar e dormir possue
 - `tests/pet-controller.test.js` cobre a ordem entre cancelamento e apresentação, sessões simultâneas, conclusão transitória, expiração sem polling e limpeza de fontes.
 - Os relógios, o agendador e a fonte de aleatoriedade são injetáveis nos testes do motor. A integração pode ser verificada pelo [roteiro do companion](../development.md#smoke-test-do-companion-autônomo).
 
-A validação visual específica desta alteração depende de uma sessão GNOME. Os testes acima exercitam a lógica com relógios controlados.
+Os testes também cobrem eventos terminais durante sono, caminhada e hover, além da desativação e reabilitação de todas as ações. A validação visual específica desta alteração depende de uma sessão GNOME. Os testes acima exercitam a lógica com relógios controlados.
 
 ## Referências
 

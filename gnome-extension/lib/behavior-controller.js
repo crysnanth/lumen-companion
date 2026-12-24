@@ -55,6 +55,10 @@ export class BehaviorController {
             this._scheduleNext();
     }
 
+    get hasActiveAction() {
+        return Boolean(this._activeAction);
+    }
+
     setEnabled(enabled) {
         this._enabled = Boolean(enabled);
         if (!this._enabled) {
@@ -84,6 +88,7 @@ export class BehaviorController {
     setActionEnabled(id, enabled) {
         if (enabled) {
             this._disabledActions.delete(id);
+            this._scheduleNext();
         } else {
             this._disabledActions.add(id);
             if (this._suspendedAction?.action.id === id)
@@ -93,6 +98,8 @@ export class BehaviorController {
                 this._finishAction();
                 this._scheduleNext();
             }
+            if (!this._activeAction && !this._actions.some(action => !this._disabledActions.has(action.id)))
+                this._clearTimer();
         }
     }
 
@@ -184,7 +191,8 @@ export class BehaviorController {
     }
 
     _scheduleNext() {
-        if (!this._canAct() || this._timer)
+        if (!this._canAct() || this._timer ||
+            !this._actions.some(action => !this._disabledActions.has(action.id)))
             return;
         const span = Math.max(0, this._maxIdleMs - this._minIdleMs);
         const delay = this._minIdleMs + Math.floor(this._random() * (span + 1));

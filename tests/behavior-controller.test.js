@@ -216,4 +216,35 @@ for (const interruption of ['pause', 'disable-action', 'disable-all', 'expiry', 
     assert(clock.timers.size === 0, 'recovery leaves no timers on destruction');
 }
 
+const disabledClock = new FakeClock();
+const disabledActions = [];
+const disabled = new BehaviorController(action => disabledActions.push(action?.id ?? null), {
+    schedule: disabledClock.schedule,
+    cancel: disabledClock.cancel,
+    now: () => disabledClock.now,
+    random: () => 0,
+    minIdleMs: 100,
+    maxIdleMs: 100,
+    actions: [{id: 'sit', animation: 'sitting', durationMs: 1000, weight: 1, cooldownMs: 5000}],
+});
+disabled.setActionEnabled('sit', false);
+disabled.start();
+disabledClock.advance(10000);
+assert(disabledClock.timers.size === 0 && disabledActions.length === 0,
+    'no source is scheduled while every action is disabled');
+disabled.setActionEnabled('sit', true);
+assert(disabledClock.timers.size === 1, 'enabling an action rearms idle scheduling');
+const cancelledIdle = [...disabledClock.timers.values()][0].callback;
+disabled.setActionEnabled('sit', false);
+cancelledIdle();
+assert(disabledClock.timers.size === 0 && disabledActions.length === 0,
+    'disabling the last action cancels the pending idle source and ignores its callback');
+disabled.setActionEnabled('sit', true);
+disabledClock.advance(100);
+assert(disabledActions.at(-1) === 'sit', 'the reenabled action can run');
+disabled.setActionEnabled('sit', false);
+assert(disabledActions.at(-1) === null && disabledClock.timers.size === 0,
+    'disabling the active last action leaves no timer');
+disabled.destroy();
+
 print('PASS: autonomous action scheduling, priority interruption, cooldown, pause and cleanup');

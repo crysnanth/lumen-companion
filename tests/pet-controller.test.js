@@ -153,6 +153,59 @@ orchestrated.destroy();
 behavior.destroy();
 assert(timers.size === 0, 'integrated cleanup cancels the remaining behavior timer');
 
+// Unrelated terminal events leave the effective agent state idle. Preserve
+// the animation, movement and sleep indicator owned by the active behavior.
+for (const [actionId, expectedFrame] of [
+    ['sleep', 'sleeping-cozy'], ['walk', 'walk-right'], ['hover', 'looking'],
+]) {
+    for (const kind of ['idle', 'task_interrupted']) {
+        let frame = 'idle';
+        let base = 'idle';
+        let glyph = false;
+        let walking = false;
+        let message = null;
+        let id = 0;
+        const sources = new Map();
+        const arbiter = new BehaviorController(action => {
+            frame = action?.animation ?? base;
+            glyph = action?.id === 'sleep';
+            walking = action?.id === 'walk';
+        }, {
+            schedule: callback => {
+                sources.set(++id, callback);
+                return id;
+            },
+            cancel: source => sources.delete(source),
+        });
+        const presentation = new PetController({
+            updatePanel: () => {},
+            setState: state => {
+                base = state;
+                frame = state;
+            },
+            showMessage: title => { message = title; },
+            hideMessage: () => { message = null; },
+        }, new PetStateMachine(), arbiter);
+        if (actionId === 'hover')
+            arbiter.setHovered(true);
+        else
+            assert(arbiter.requestAction(actionId), `start ${actionId}`);
+        presentation.handleEvent({...event, kind, task_id: 'unrelated'});
+        assert(frame === expectedFrame && arbiter.hasActiveAction &&
+            glyph === (actionId === 'sleep') && walking === (actionId === 'walk'),
+        `${kind} preserves the active ${actionId} presentation`);
+        presentation.handleEvent({...event, task_id: 'urgent', kind: 'approval_required'});
+        assert(frame === 'approval_required' && !arbiter.hasActiveAction && !glyph && !walking && message,
+            'a real alert cancels the behavior and takes over presentation');
+        presentation.handleEvent({...event, kind, task_id: 'another-unrelated'});
+        assert(frame === 'approval_required' && message,
+            'an unrelated terminal event cannot hide the pending alert');
+        presentation.destroy();
+        arbiter.destroy();
+        assert(sources.size === 0, 'all presentation sources are canceled');
+    }
+}
+
 // Failure expiration is scheduled only while a failure exists. Removing the
 // earliest one reschedules once and a stale callback cannot remove a new timer.
 {

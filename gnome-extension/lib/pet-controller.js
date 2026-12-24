@@ -120,7 +120,11 @@ export class PetController {
         const view = this._view;
         const snapshot = this._stateMachine.getSnapshot();
         view.updatePanel(snapshot);
-        view.setState(result.state, result.resumeState);
+        // A terminal event for an unrelated task can leave the agent idle.
+        // Preserve the current autonomous presentation in that case. The
+        // arbiter has already canceled it for every non-idle agent state.
+        if (result.state !== 'idle' || !this._behavior?.hasActiveAction)
+            view.setState(result.state, result.resumeState);
         if (NOTIFICATION_STATES.has(result.state)) {
             const source = result.source ?? snapshot.source;
             const sourceName = source === 'codex_cli' ? 'Codex CLI' :
