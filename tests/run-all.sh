@@ -32,6 +32,7 @@ test_files=(
     tests/dialogue-controller.test.js
     tests/dialogue-orchestration.test.js
     tests/dialogue-timeout.test.js
+    tests/edge-motion-research.test.js
     tests/event-transport.test.js
     tests/hook-installer.test.js
     tests/hover-recovery.test.js

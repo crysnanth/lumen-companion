@@ -12,6 +12,8 @@ Codex CLI hook → integrations/codex/hook-adapter.js → D-Bus da sessão
 
 O catálogo explícito em `integrations/catalog.js` registra adaptadores sem dependência da extensão GNOME. Cada adaptador tem identificador estável, metadados de eventos/capacidades e uma função `mapEvent(input)`; a interface comum em `integrations/common/agent-adapter.js` limita a saída ao contrato de eventos v1. A extensão valida o evento no limite de entrada e atualiza o controlador de estados. A interface GNOME apresenta sprites, painel, mensagens e sons.
 
+A [pesquisa da issue #27](reports/2026-12-24-issue-27-edge-motion.md) avalia movimento opcional em bordas e janelas. O protótipo usa geometria simulada e permanece fora da extensão.
+
 ## Componentes
 
 - `integrations/catalog.js`: registro consultável dos adaptadores Codex CLI e Claude Code, ambos com hooks executáveis e mapeamento para o contrato v1.
