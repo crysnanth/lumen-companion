@@ -19,9 +19,9 @@ assert(choice?.behavior === 'pet' && choice.reply.length > 0,
 assert(dialogue.choose('pet') === null, 'a dialogue choice is consumed only once');
 assert(dialogue.start() === null, 'dialogues respect the global cooldown');
 now += 10000;
-assert(dialogue.start() === null, 'a per-dialogue cooldown can outlast the global cooldown');
+assert(dialogue.start({dialogueId: 'pause'}) === null, 'a per-dialogue cooldown can outlast the global cooldown');
 now += 20000;
-assert(dialogue.start({walkingAllowed: true}).choices.length === 3,
+assert(dialogue.start({dialogueId: 'pause', walkingAllowed: true}).choices.length === 3,
     'a dialogue becomes available after both cooldowns have elapsed');
 dialogue.cancel();
 

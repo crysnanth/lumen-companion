@@ -8,6 +8,7 @@ import {BehaviorController} from './lib/behavior-controller.js';
 import {AutonomousWalker} from './lib/autonomous-walker.js';
 import {DialogueController} from './lib/dialogue-controller.js';
 import {DialogueTimeout} from './lib/dialogue-timeout.js';
+import {IdleDialogueMonitor} from './lib/idle-dialogue-monitor.js';
 import {SoundController} from './lib/sound-controller.js';
 import {IntegrationConfigWatcher} from './lib/integration-config.js';
 import {
@@ -112,6 +113,8 @@ export default class LumenPetExtension extends Extension {
         });
         this._dialogue = new DialogueController({now: () => GLib.get_monotonic_time() / 1000});
         this._dialogueActive = false;
+        this._dialogueSource = null;
+        this._idleInviteDialogue = null;
         this._dialogueTimeout = new DialogueTimeout({
             schedule: (delayMs, callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, callback),
             cancel: sourceId => GLib.Source.remove(sourceId),
@@ -136,6 +139,14 @@ export default class LumenPetExtension extends Extension {
         this._controller = new PetController(this._pet, undefined, this._behavior);
         this._controller.start();
         this._behavior.start();
+        let idleMonitor = null;
+        try {
+            idleMonitor = global.backend.get_core_idle_monitor();
+        } catch (error) {
+            console.warn(`Lúmen: monitor de inatividade indisponível: ${error.message}`);
+        }
+        this._idleDialogueMonitor = new IdleDialogueMonitor(idleMonitor, () => this._startIdleDialogue());
+        this._syncIdleDialogues();
         this._integrationConfig = new IntegrationConfigWatcher(() => {
             const result = this._controller?.reconcileSources(this._integrationConfig.getActiveSources());
             if (result && result.state !== 'idle')
@@ -262,10 +273,16 @@ export default class LumenPetExtension extends Extension {
             this._behavior.setQuietMode(this._settings.get_boolean('quiet-mode'));
             this._behavior.setActionEnabled('walk', this._walkingAllowed());
             this._pet.setAnimationsEnabled(this._animationsEnabled());
+            this._syncIdleDialogues();
         });
         this._dialoguePreferenceChangedId = this._settings.connect('changed::spontaneous-dialogue-enabled', () => {
             this._finishDialogue();
+            this._syncIdleDialogues();
         });
+        this._idleDialogueSettingsIds = [
+            this._settings.connect('changed::idle-dialogues-enabled', () => this._syncIdleDialogues()),
+            this._settings.connect('changed::idle-dialogue-frequency', () => this._syncIdleDialogues()),
+        ];
     }
 
     disable() {
@@ -355,6 +372,9 @@ export default class LumenPetExtension extends Extension {
             this._settings.disconnect(this._dialoguePreferenceChangedId);
             this._dialoguePreferenceChangedId = 0;
         }
+        for (const id of this._idleDialogueSettingsIds ?? [])
+            this._settings.disconnect(id);
+        this._idleDialogueSettingsIds = [];
         for (const id of [this._frequencyChangedId, this._quietModeChangedId]) {
             if (id)
                 this._settings.disconnect(id);
@@ -391,6 +411,12 @@ export default class LumenPetExtension extends Extension {
     _handlePetClick() {
         if (this._shuttingDown)
             return false;
+        if (this._dialogueSource === 'idle-invite' && this._idleInviteDialogue) {
+            const dialogue = this._idleInviteDialogue;
+            this._idleInviteDialogue = null;
+            this._showDialogue(dialogue, 'idle');
+            return false;
+        }
         const snapshot = this._controller.getSnapshot();
         const intent = this._dialogue.handlePetClick({
             hasAgentTasks: snapshot.tasks.length > 0,
@@ -406,9 +432,62 @@ export default class LumenPetExtension extends Extension {
             this._pet.togglePanel();
             return true;
         }
-        const dialogue = intent.dialogue;
+        this._showDialogue(intent.dialogue, 'click');
+        return true;
+    }
+
+    _syncIdleDialogues() {
+        if (!this._settings || !this._idleDialogueMonitor)
+            return;
+        const enabled = this._settings.get_boolean('spontaneous-dialogue-enabled') &&
+            this._settings.get_boolean('idle-dialogues-enabled') && !this._settings.get_boolean('quiet-mode');
+        const intervals = [20, 10, 5];
+        const minutes = intervals[this._settings.get_int('idle-dialogue-frequency')] ?? 10;
+        this._idleDialogueMonitor.configure(enabled, minutes * 60 * 1000);
+        if (!enabled && this._dialogueSource?.startsWith('idle'))
+            this._finishDialogue();
+    }
+
+    _startIdleDialogue() {
+        if (this._shuttingDown || !this._settings || Main.sessionMode.isLocked || Main.sessionMode.isGreeter ||
+            Main.overview.visible || !this._behavior?.canStartIdleDialogue ||
+            !this._settings.get_boolean('spontaneous-dialogue-enabled') ||
+            !this._settings.get_boolean('idle-dialogues-enabled') || this._settings.get_boolean('quiet-mode'))
+            return;
+        const snapshot = this._controller?.getSnapshot();
+        if (!snapshot || snapshot.state !== 'idle' || snapshot.tasks.length > 0)
+            return;
+        const dialogue = this._dialogue.start({source: 'idle', walkingAllowed: this._walkingAllowed()});
+        if (!dialogue)
+            return;
+        // An idle invitation expires quietly. The actual question becomes
+        // persistent only after the user chooses to open it.
         this._behavior.pause('dialogue');
         this._dialogueActive = true;
+        this._dialogueSource = 'idle-invite';
+        this._idleInviteDialogue = dialogue;
+        this._pet.showMessage('Lúmen', 'Estou por aqui se quiser conversar.', false, [{
+            label: 'Conversar',
+            onClick: () => {
+                if (this._dialogueSource !== 'idle-invite' || !this._idleInviteDialogue)
+                    return;
+                const current = this._idleInviteDialogue;
+                this._idleInviteDialogue = null;
+                this._showDialogue(current, 'idle');
+            },
+        }], '', {
+            kind: 'casual',
+            timeoutMs: 20000,
+            onExpire: () => this._finishDialogue(false),
+            onDismiss: () => this._finishDialogue(false),
+        });
+    }
+
+    _showDialogue(dialogue, source) {
+        this._behavior.pause('dialogue');
+        this._dialogueActive = true;
+        this._dialogueSource = source;
+        this._idleInviteDialogue = null;
         if (Number.isFinite(dialogue.timeoutMs) && dialogue.timeoutMs > 0)
             this._dialogueTimeout.start(dialogue.timeoutMs);
         const actions = dialogue.choices.map(choice => ({label: choice.label, onClick: () => {
@@ -433,12 +512,13 @@ export default class LumenPetExtension extends Extension {
             dismissible: true,
             onDismiss: () => this._finishDialogue(false),
         });
-        return true;
     }
 
     _finishDialogue(hideBubble = true) {
         const wasActive = this._dialogueActive;
         this._dialogueActive = false;
+        this._dialogueSource = null;
+        this._idleInviteDialogue = null;
         this._dialogueTimeout?.cancel();
         this._dialogue?.cancel();
         this._behavior?.resume('dialogue');

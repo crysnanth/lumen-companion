@@ -82,6 +82,11 @@ export class BehaviorController {
         return Boolean(this._activeAction);
     }
 
+    get canStartIdleDialogue() {
+        return !this._destroyed && this._agentState === 'idle' &&
+            this._pauseReasons.size === 0 && !this._activeAction && !this._hovered;
+    }
+
     setEnabled(enabled) {
         enabled = Boolean(enabled);
         if (this._destroyed || this._enabled === enabled)
@@ -159,7 +164,12 @@ export class BehaviorController {
         if (this._destroyed || this._pauseReasons.has(reason))
             return;
         this._pauseReasons.add(reason);
-        this._suspendedAction = null;
+        // A local question can safely resume the same resumable idle action
+        // after dismissal. Other pauses still discard suspended movement.
+        if (reason === 'dialogue')
+            this._suspendForAgent();
+        else
+            this._suspendedAction = null;
         this._clearTimer();
         this._finishAction();
     }
@@ -209,7 +219,8 @@ export class BehaviorController {
             return false;
         this._clearTimer();
         this._finishAction();
-        this._suspendedAction = null;
+        if (!this._pauseReasons.has('dialogue'))
+            this._suspendedAction = null;
         this._beginAction(action);
         return true;
     }

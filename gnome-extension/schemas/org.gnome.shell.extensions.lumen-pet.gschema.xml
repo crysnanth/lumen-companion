@@ -51,8 +51,19 @@
     </key>
     <key name="spontaneous-dialogue-enabled" type="b">
       <default>false</default>
-      <summary>Conversas locais espontâneas</summary>
-      <description>Permite diálogos curtos roteirizados, sem rede ou modelo de IA.</description>
+      <summary>Conversas locais</summary>
+      <description>Permite diálogos curtos roteirizados ao clicar no Lúmen, sem rede ou modelo de IA.</description>
+    </key>
+    <key name="idle-dialogues-enabled" type="b">
+      <default>false</default>
+      <summary>Conversas ocasionais em repouso</summary>
+      <description>Permite perguntas locais após um período de inatividade do usuário.</description>
+    </key>
+    <key name="idle-dialogue-frequency" type="i">
+      <default>1</default>
+      <range min="0" max="2"/>
+      <summary>Frequência das conversas em repouso</summary>
+      <description>0 aguarda 20 minutos, 1 aguarda 10 minutos e 2 aguarda 5 minutos de inatividade.</description>
     </key>
     <key name="mouse-interactions-enabled" type="b">
       <default>true</default>

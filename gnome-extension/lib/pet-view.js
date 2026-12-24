@@ -10,7 +10,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {AnimationController} from './animation-controller.js';
 import {ANIMATION_MANIFEST, SpriteFrameCache, SPRITE_FORMAT} from './animation-manifest.js';
 import {getBubbleBounds, getBubblePlacement} from './bubble-position.js';
-import {canReplaceBubble, normalizeBubbleMessage, sameBubbleMessage} from './bubble-message.js';
+import {canReplaceBubble, getBubbleTimeoutMs, normalizeBubbleMessage, sameBubbleMessage} from './bubble-message.js';
 import {getGazeDirection, InteractionPolicy} from './interaction-policy.js';
 import {PetPanel} from './pet-panel.js';
 import {PresentationState} from './presentation-state.js';
@@ -23,7 +23,6 @@ import {
     SPRITE_Y,
 } from './sprite-geometry.js';
 const BASE_DISPLAY_SIZE = 128;
-const MESSAGE_TIMEOUT_MS = 5000;
 
 export class PetView {
     constructor(extension, onPositionChanged, onInteraction = null, onDestroyed = null, onAnimationCompleted = null) {
@@ -374,19 +373,19 @@ export class PetView {
         this._messageOwner = owner;
         this._renderMessage();
 
-        if (!this._message.persistent) {
-            this._messageTimeoutId = GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT,
-                MESSAGE_TIMEOUT_MS,
-                () => {
-                    this._messageTimeoutId = 0;
-                    if (this._destroying)
-                        return GLib.SOURCE_REMOVE;
-                    this._message = null;
-                    this._messageOwner = null;
-                    this._hideBubble();
+        const timeout = getBubbleTimeoutMs(this._message, options.timeoutMs);
+        if (timeout !== null) {
+            const sourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeout, () => {
+                if (this._destroying || this._messageTimeoutId !== sourceId || this._message !== next)
                     return GLib.SOURCE_REMOVE;
-                });
+                this._messageTimeoutId = 0;
+                this._message = null;
+                this._messageOwner = null;
+                this._hideBubble();
+                options.onExpire?.();
+                return GLib.SOURCE_REMOVE;
+            });
+            this._messageTimeoutId = sourceId;
         }
     }
 
