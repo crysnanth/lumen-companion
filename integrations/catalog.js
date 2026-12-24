@@ -8,6 +8,7 @@ export const AGENT_ADAPTERS = Object.freeze([
         name: 'Codex CLI',
         events: ['UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'Interrupt', 'Stop'],
         capabilities: ['task_started', 'approval_required', 'working', 'task_interrupted', 'idle'],
+        can_reply_to_input: false,
         mapEvent: mapCodexHookEvent,
     }),
     defineAgentAdapter({
@@ -15,6 +16,7 @@ export const AGENT_ADAPTERS = Object.freeze([
         name: 'Claude Code',
         events: ['UserPromptSubmit', 'PermissionRequest', 'Notification', 'PreToolUse', 'Stop', 'StopFailure'],
         capabilities: ['task_started', 'approval_required', 'input_required', 'working', 'idle', 'task_failed'],
+        can_reply_to_input: false,
         mapEvent: mapClaudeCodeHookEvent,
     }),
 ]);

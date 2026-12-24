@@ -39,6 +39,7 @@ test_files=(
     tests/integration-preferences.test.js
     tests/local-dialogues.test.js
     tests/integration-status.test.js
+    tests/input-reply-contract.test.js
     tests/interactions.test.js
     tests/monitor-geometry.test.js
     tests/pet-controller.test.js

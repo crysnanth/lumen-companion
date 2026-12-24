@@ -15,7 +15,8 @@ O catálogo explícito em `integrations/catalog.js` registra adaptadores sem dep
 ## Componentes
 
 - `integrations/catalog.js`: registro consultável dos adaptadores Codex CLI e Claude Code, ambos com hooks executáveis e mapeamento para o contrato v1.
-- `integrations/common/agent-adapter.js`: contrato v1 compartilhado; capacidades são observações, e ações de controle são metadados separados.
+- `integrations/common/agent-adapter.js`: contrato v1 compartilhado; capacidades são observações, e ações de controle são metadados separados. O descritor inclui `can_reply_to_input`, desabilitado nos adaptadores atuais.
+- `integrations/common/input-reply-contract.js`: validação prospectiva de comandos de resposta correlacionados. Não contém transporte nem é chamado pelos hooks ou pelo D-Bus.
 - `integrations/common/config-store.js`: preferências portáteis de integração em `$XDG_CONFIG_HOME/lumen/config.json` (ou `~/.config/lumen/config.json`), com versão de formato, defaults, validação, preservação de campos futuros e substituição atômica.
 - `integrations/codex/` e `integrations/claude-code/`: mapeiam hooks de cada agente para eventos do Lúmen.
 - `gnome-extension/lib/event-bridge.js`: possui o nome D-Bus enquanto a extensão está ativa; aceita apenas notificações JSON limitadas a 4096 bytes.
@@ -39,6 +40,10 @@ O pet compartilha o processo do GNOME Shell. Em repouso, a animação atual usa 
 
 O D-Bus é local à sessão e só transporta dados de notificação. Mensagens são limitadas, texto de prompt e conteúdo de ferramentas são descartados pelo adaptador do Codex, e o Lúmen não executa comandos recebidos.
 
+## Respostas a agentes
+
+Os adaptadores atuais observam hooks e mantêm `can_reply_to_input: false`. O balão orienta a pessoa a responder na interface original. Uma notificação `input_required` não identifica uma solicitação de resposta autenticada e não habilita comandos. O [relatório da issue #24](reports/2026-12-24-issue-24-agent-input-replies.md) compara os hosts gerenciados e os hooks, descreve o contrato separado e detalha a UX proposta. Aprovações de permissões permanecem fora desse contrato.
+
 ## Preferências e configuração
 
 Preferências portáteis de integração ficam no JSON do usuário: agentes habilitados, modo de acompanhamento (`auto` ou `preferred`), agente preferido e notificações por tipo. O formato atual é a versão 1. Os defaults de agentes vêm do catálogo: integrações disponíveis começam habilitadas e as planejadas desabilitadas; todas as notificações começam ligadas. Atualizações parciais mesclam objetos recursivamente. Campos desconhecidos são mantidos para permitir que versões futuras ou extensões adicionem opções sem apagá-las. Tipos conhecidos com valores inválidos voltam ao default. Acompanhamento por agente só é mantido quando ele existe no catálogo e está habilitado; caso contrário, volta para `auto`. Um JSON corrompido ou de versão futura produz defaults em memória, permanece intacto no disco e impede gravação até que seja reparado ou suportado, evitando perda silenciosa.
@@ -47,7 +52,7 @@ As configurações locais da extensão continuam no GSettings, incluindo tamanho
 
 ## Adicionar um adaptador
 
-Implemente `mapEvent(input)` em uma pasta própria e registre o adaptador em `integrations/catalog.js` com `id`, `name`, `events`, `capabilities` e, quando aplicável, `controlActions`. A função deve retornar `null` para eventos externos não suportados ou um objeto v1 com `source` igual ao identificador registrado. Capacidades descrevem somente observações (`approval_required`, `input_required`, conclusão comprovada etc.); não indicam que o Lúmen possa aprovar ou controlar o agente. Não carregamos código de terceiros dinamicamente. Veja `tests/agent-adapters.test.js` como fixture e rode-o com `gjs -m`.
+Implemente `mapEvent(input)` em uma pasta própria e registre o adaptador em `integrations/catalog.js` com `id`, `name`, `events`, `capabilities` e, quando aplicável, `controlActions`. A função deve retornar `null` para eventos externos não suportados ou um objeto v1 com `source` igual ao identificador registrado. Capacidades descrevem somente observações (`approval_required`, `input_required`, conclusão comprovada etc.). O padrão de `can_reply_to_input` é `false`. Uma futura ativação exige um host autenticado e um transporte próprio, com correlação e confirmação explícita conforme o relatório da issue #24. Não carregamos código de terceiros dinamicamente. Veja `tests/agent-adapters.test.js` como fixture e rode-o com `gjs -m`.
 
 ## Componentes adiados
 

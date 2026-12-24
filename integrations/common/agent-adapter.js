@@ -16,7 +16,8 @@ const OBSERVATION_CAPABILITIES = new Set([
 ]);
 
 /** Build a v1 adapter descriptor. Adapters observe events; control actions are descriptive only. */
-export function defineAgentAdapter({id, name, events, capabilities, controlActions = [], integrationStatus = 'available', mapEvent}) {
+export function defineAgentAdapter({id, name, events, capabilities, controlActions = [], can_reply_to_input = false,
+    integrationStatus = 'available', mapEvent}) {
     if (typeof id !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(id))
         throw new TypeError('Adapter id must be a stable lowercase identifier');
     if (typeof name !== 'string' || !name.trim())
@@ -29,6 +30,8 @@ export function defineAgentAdapter({id, name, events, capabilities, controlActio
         throw new TypeError('Adapter must implement mapEvent(input)');
     if (!Array.isArray(controlActions) || controlActions.some(action => typeof action !== 'string' || !action))
         throw new TypeError('Adapter controlActions must be a string array');
+    if (typeof can_reply_to_input !== 'boolean')
+        throw new TypeError('Adapter can_reply_to_input must be a boolean');
     if (!['available', 'planned'].includes(integrationStatus))
         throw new TypeError('integrationStatus must be available or planned');
 
@@ -42,6 +45,7 @@ export function defineAgentAdapter({id, name, events, capabilities, controlActio
         events: Object.freeze([...new Set(events)]),
         capabilities: declaredCapabilities,
         controlActions: Object.freeze([...new Set(controlActions)]),
+        can_reply_to_input,
         mapEvent(input) {
             const event = mapEvent(input);
             if (event === null || event === undefined)

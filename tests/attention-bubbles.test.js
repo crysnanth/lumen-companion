@@ -50,12 +50,13 @@ const event = (kind, source, session, task, second) => ({
     timestamp: `2026-12-24T12:00:0${second}Z`, title: secret, message: secret, tool_name: secret,
 });
 assert(behavior.requestAction('walk'), 'walking starts before the attention request');
-controller.handleEvent(event('input_required', 'claude_code', 'private-session-a', 'private-task-a', 1));
+controller.handleEvent({...event('input_required', 'claude_code', 'private-session-a', 'private-task-a', 1),
+    can_reply_to_input: true, request_id: 'untrusted-request'});
 const inputLabel = bubble.metadata;
 const staleAction = bubble.actions[0].onClick;
 assert(bubble.title.includes('Claude Code') && bubble.title.includes('Resposta necessária') && bubble.persistent &&
     bubble.actions.length === 1 && bubble.actions[0].label === 'Ver onde responder' && !behavior.hasActiveAction,
-    'input interrupts walking and displays one persistent guidance action');
+    'an untrusted capability flag cannot replace persistent guidance with a reply action');
 assert(!JSON.stringify(bubble).includes(secret) && !JSON.stringify(panel).includes(secret) &&
     !JSON.stringify(panel).includes('private-session-a') && !JSON.stringify(panel).includes('private-task-a'),
     'attention bubbles and panel never expose payload text or raw identity');
