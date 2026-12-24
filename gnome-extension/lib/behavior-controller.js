@@ -89,7 +89,12 @@ export class BehaviorController {
         if (!this._enabled) {
             this._suspendedAction = null;
             this._clearTimer();
-            this._finishAction();
+            // Hover is a manual pointer interaction. Keep it active when
+            // spontaneous actions are disabled, or restore it after canceling
+            // an action the pointer entered during.
+            if (this._activeAction?.id !== 'hover')
+                this._finishAction();
+            this._scheduleNext();
         } else {
             this._scheduleNext();
         }

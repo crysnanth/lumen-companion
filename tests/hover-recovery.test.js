@@ -118,6 +118,27 @@ for (const entry of ['before-alert', 'during-alert', 'leave-during-alert']) {
     sample.destroy();
 }
 
+for (const entry of ['hover-active', 'action-active']) {
+    const sample = setup();
+    if (entry === 'action-active')
+        assert(sample.behavior.requestAction('wave'), 'a deliberate action starts');
+    sample.behavior.setHovered(true);
+    const priorActions = sample.actions.length;
+    sample.behavior.setEnabled(false);
+    assert(sample.behavior._activeAction?.id === 'hover' && sample.frames.at(-1).state === 'looking' &&
+        sample.behavior._timer === 0, `${entry}: disabling autonomy preserves or restores manual hover`);
+    if (entry === 'hover-active')
+        assert(sample.actions.length === priorActions, 'an active hover is not interrupted and replayed');
+    sample.behavior.setEnabled(true);
+    sample.clock.advance(6000);
+    assert(sample.behavior._activeAction?.id === 'hover' && sample.behavior._timer === 0,
+        `${entry}: re-enabling autonomy does not schedule actions under the pointer`);
+    sample.behavior.setHovered(false);
+    assert(!sample.behavior.hasActiveAction && sample.frames.at(-1).state === 'idle',
+        `${entry}: leaving restores idle`);
+    sample.destroy();
+}
+
 {
     const sample = setup();
     sample.behavior.setHovered(true);
