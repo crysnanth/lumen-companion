@@ -107,18 +107,22 @@ export function normalizePositionForSave(position, size, monitors) {
     };
 }
 
-export function restoreStoredPosition(savedPosition, size, monitors, primaryMonitor = null) {
+export function restoreStoredPosition(savedPosition, size, monitors, primaryMonitor = null, poseOffset = null) {
     if (!monitors.length)
         return null;
     const monitor = findSavedMonitor(savedPosition, monitors, primaryMonitor);
     const position = {x: monitor.x + savedPosition.x, y: monitor.y + savedPosition.y};
-    if (isPositionCoveredByMonitors(position, size, monitors))
+    // Saved coordinates use the stable sprite origin. The currently displayed
+    // pose may have transparent margins around that origin.
+    const offset = poseOffset ?? {x: 0, y: 0, ...size};
+    const visiblePosition = {x: position.x + offset.x, y: position.y + offset.y};
+    if (isPositionCoveredByMonitors(visiblePosition, offset, monitors))
         return {monitor, ...position, wasClamped: false};
 
     return {
         monitor,
-        x: clamp(position.x, monitor.x, monitor.x + monitor.width - size.width),
-        y: clamp(position.y, monitor.y, monitor.y + monitor.height - size.height),
+        x: clamp(visiblePosition.x, monitor.x, monitor.x + monitor.width - offset.width) - offset.x,
+        y: clamp(visiblePosition.y, monitor.y, monitor.y + monitor.height - offset.height) - offset.y,
         wasClamped: true,
     };
 }

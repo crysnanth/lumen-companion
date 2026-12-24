@@ -1,5 +1,6 @@
-import {SPRITE_HITBOXES} from './sprite-hitboxes.js';
+import {SPRITE_HITBOXES, SPRITE_VISIBLE_BOUNDS} from './sprite-hitboxes.js';
 import {findMonitorForPet} from './monitor-geometry.js';
+import {normalizePositionForSave} from './position-store.js';
 
 export const SPRITE_Y = 76;
 const SPRITE_GRID = 64;
@@ -25,6 +26,43 @@ export function getSpritePosition(actorPosition, displaySize) {
 export function getActorPosition(spritePosition, displaySize) {
     const bounds = getSpriteBounds(displaySize);
     return {x: spritePosition.x - bounds.x, y: spritePosition.y - bounds.y};
+}
+
+// The stable bounds above are used for walking and as the persisted coordinate
+// origin. Manual placement uses the visible pixels of the current state.
+export function getSpritePoseBounds(state, displaySize) {
+    const [x, y, width, height] = SPRITE_VISIBLE_BOUNDS[state] ?? SPRITE_VISIBLE_BOUNDS.idle;
+    const scale = displaySize / SPRITE_GRID;
+    return {
+        x: displaySize / 2 + x * scale,
+        y: SPRITE_Y + y * scale,
+        width: width * scale,
+        height: height * scale,
+    };
+}
+
+export function getSpritePoseOffset(state, displaySize) {
+    const pose = getSpritePoseBounds(state, displaySize);
+    const origin = getSpriteBounds(displaySize);
+    return {...pose, x: pose.x - origin.x, y: pose.y - origin.y};
+}
+
+export function normalizeSpritePositionForSave(actorPosition, displaySize, state, monitors) {
+    const bounds = getSpritePoseBounds(state, displaySize);
+    const posePosition = {x: actorPosition.x + bounds.x, y: actorPosition.y + bounds.y};
+    const saved = normalizePositionForSave(posePosition, bounds, monitors);
+    if (!saved)
+        return null;
+
+    const actor = {x: saved.position.x - bounds.x, y: saved.position.y - bounds.y};
+    const position = getSpritePosition(actor, displaySize);
+    return {
+        ...saved,
+        position,
+        actor,
+        x: Math.round(position.x - saved.monitor.x),
+        y: Math.round(position.y - saved.monitor.y),
+    };
 }
 
 // Rectangles are relative to the containing Shell actor. Round shared edges

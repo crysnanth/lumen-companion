@@ -59,6 +59,21 @@ walker.stop();
 assert(stops === 2 && clock.timers.size === 0, 'manual cancellation releases timer and persists final position');
 walker.destroy();
 
+let edgePosition = {x: -800, y: -40};
+const edgeWalker = new AutonomousWalker({
+    getPosition: () => edgePosition,
+    setPosition: (x, y) => edgePosition = {x, y},
+    getSize: () => ({width: 160, height: 160}),
+    getMonitors: () => [monitor],
+    schedule: clock.schedule,
+    cancel: clock.cancel,
+    now: () => clock.now,
+});
+edgeWalker.start({durationMs: 300, direction: 'right'});
+assert(edgePosition.y === 12 && edgePosition.x === -800,
+    'walking fits stable bounds on the perpendicular axis after manual edge placement');
+edgeWalker.destroy();
+
 const upper = {index: 1, x: -800, y: -800, width: 800, height: 800};
 let upperPosition = {x: -500, y: 120};
 const verticalWalker = new AutonomousWalker({

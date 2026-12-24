@@ -6,10 +6,14 @@ import {
     getActorPosition,
     getSpriteBounds,
     getSpriteHitboxes,
+    getSpritePoseBounds,
+    getSpritePoseOffset,
     getSpritePosition,
+    normalizeSpritePositionForSave,
     shouldShowSprite,
     SPRITE_Y,
 } from '../gnome-extension/lib/sprite-geometry.js';
+import {getMonitorGeometryKey, restoreStoredPosition} from '../gnome-extension/lib/position-store.js';
 
 function assert(condition, message) {
     if (!condition)
@@ -46,6 +50,10 @@ for (const size of [96, 128, 160]) {
 // Every sufficiently opaque pixel in each shipped frame is covered at every
 // display size. The bands deliberately leave the surrounding actor transparent.
 for (const animation of ANIMATION_MANIFEST) {
+    let visibleLeft = 64;
+    let visibleTop = 64;
+    let visibleRight = 0;
+    let visibleBottom = 0;
     for (const file of new Set(animation.files)) {
         const pixbuf = GdkPixbuf.Pixbuf.new_from_file(`gnome-extension/assets/sprites/${file}`);
         const pixels = pixbuf.get_pixels();
@@ -57,6 +65,10 @@ for (const animation of ANIMATION_MANIFEST) {
                 for (let x = 0; x < pixbuf.width; x++) {
                     if (pixels[y * stride + x * channels + 3] < 64)
                         continue;
+                    visibleLeft = Math.min(visibleLeft, x);
+                    visibleTop = Math.min(visibleTop, y);
+                    visibleRight = Math.max(visibleRight, x + 1);
+                    visibleBottom = Math.max(visibleBottom, y + 1);
                     const px = size / 2 + (x + 0.5) * size / 64;
                     const py = SPRITE_Y + (y + 0.5) * size / 64;
                     assert(rectangles.some(rect => px >= rect.x && px < rect.x + rect.width &&
@@ -64,6 +76,52 @@ for (const animation of ANIMATION_MANIFEST) {
                     `${animation.id}/${file} pixel ${x},${y} is outside input bands at size ${size}`);
                 }
             }
+        }
+    }
+    for (const size of [96, 128, 160]) {
+        const pose = getSpritePoseBounds(animation.id, size);
+        const scale = size / 64;
+        assert(pose.x === size / 2 + visibleLeft * scale &&
+            pose.y === SPRITE_Y + visibleTop * scale &&
+            pose.width === (visibleRight - visibleLeft) * scale &&
+            pose.height === (visibleBottom - visibleTop) * scale,
+        `${animation.id} bounds match the actual opaque pixels at size ${size}`);
+    }
+}
+
+// Manual placement can reach the top edge of each pose without using the
+// transparent margin reserved for other states. The canonical saved origin
+// can consequently be outside a monitor and must still restore correctly.
+const monitor = {index: 0, x: 0, y: 0, width: 1920, height: 1080};
+for (const size of [96, 128, 160]) {
+    for (const [state, top] of [['idle', 8], ['sleeping-cozy', 22]]) {
+        const bounds = getSpritePoseBounds(state, size);
+        assert(bounds.y === SPRITE_Y + top * size / 64, `${state} uses its visible top edge`);
+        const atEdge = {x: 100 - bounds.x, y: -bounds.y};
+        const saved = normalizeSpritePositionForSave(atEdge, size, state, [monitor]);
+        assert(!saved.wasClamped && saved.actor.y + bounds.y === 0,
+            `${state} touches the top edge at size ${size}`);
+        const restored = restoreStoredPosition({
+            monitorIndex: saved.monitor.index,
+            monitorGeometry: getMonitorGeometryKey(saved.monitor),
+            x: saved.x,
+            y: saved.y,
+        }, getSpriteBounds(size), [monitor], monitor, getSpritePoseOffset(state, size));
+        assert(!restored.wasClamped && restored.x === saved.position.x && restored.y === saved.position.y,
+            `${state} edge placement survives restoration at size ${size}`);
+        const beyond = normalizeSpritePositionForSave({...atEdge, y: atEdge.y - 40},
+            size, state, [monitor]);
+        assert(beyond.wasClamped && beyond.actor.y + bounds.y === 0,
+            `${state} clamps only the visible pixels at size ${size}`);
+        for (const [x, y] of [
+            [0, 100],
+            [monitor.width - bounds.width, 100],
+            [100, monitor.height - bounds.height],
+        ]) {
+            const edge = {x: x - bounds.x, y: y - bounds.y};
+            const placed = normalizeSpritePositionForSave(edge, size, state, [monitor]);
+            assert(!placed.wasClamped && placed.actor.x === edge.x && placed.actor.y === edge.y,
+                `${state} reaches the visible edge at ${x},${y} and size ${size}`);
         }
     }
 }

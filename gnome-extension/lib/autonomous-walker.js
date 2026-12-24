@@ -58,6 +58,18 @@ export class AutonomousWalker {
             : [];
         const choices = available.length ? available : ['left', 'right'];
         this._direction = direction ?? choices[Math.floor(this._random() * choices.length)];
+        // A manually placed pose can have transparent margins outside the
+        // screen. Walking uses the stable bounds, so constrain the axis
+        // perpendicular to travel before the first step. The travel axis may
+        // already span a monitor seam and must remain continuous.
+        const area = getWorkArea(this._monitor,
+            this._getWorkAreaForMonitor?.(this._monitor.index) ?? null, 12);
+        const position = this._getPosition();
+        const bounded = clampPosition(position, this._getSize(), area);
+        const horizontal = this._direction === 'left' || this._direction === 'right';
+        const start = horizontal ? {x: position.x, y: bounded.y} : {x: bounded.x, y: position.y};
+        if (start.x !== position.x || start.y !== position.y)
+            this._setPosition(start.x, start.y);
         this._onDirectionChanged?.(this._direction);
         this._deadline = this._now() + durationMs;
         this._sourceId = this._schedule(() => this._step(), STEP_MS);

@@ -11,7 +11,12 @@ import {getBubblePlacement} from './bubble-position.js';
 import {getMonitorBounds} from './monitor-geometry.js';
 import {PetPanel} from './pet-panel.js';
 import {SpeechBubble} from './speech-bubble.js';
-import {containsSpritePoint, getSpriteHitboxes, SPRITE_Y} from './sprite-geometry.js';
+import {
+    containsSpritePoint,
+    getSpriteHitboxes,
+    normalizeSpritePositionForSave,
+    SPRITE_Y,
+} from './sprite-geometry.js';
 const BASE_DISPLAY_SIZE = 128;
 const MESSAGE_TIMEOUT_MS = 5000;
 
@@ -131,6 +136,8 @@ export class PetView {
         }
 
         this.actor.add_child(this._sleepGlyph);
+        for (const target of this._hitTargets)
+            this.actor.add_child(target);
         this._animation = new AnimationController((state, index) => {
             this._showFrame(state, index);
         });
@@ -162,6 +169,10 @@ export class PetView {
         this._syncHitboxes(this._hitboxState);
         this.setPosition(x, y);
         this._renderMessage();
+    }
+
+    get spriteState() {
+        return this._renderState ?? 'idle';
     }
 
     setState(state, resumeState = 'idle') {
@@ -214,7 +225,9 @@ export class PetView {
             affectsStruts: false, affectsInputRegion: false, trackFullscreen: false,
         });
         for (const target of this._hitTargets) {
-            Main.layoutManager.addTopChrome(target, {
+            // Track child bounds while moving their parent once per step.
+            // Shell also queues region updates for the parent allocation.
+            Main.layoutManager.trackChrome(target, {
                 affectsStruts: false, affectsInputRegion: true, trackFullscreen: false,
             });
         }
@@ -225,7 +238,7 @@ export class PetView {
         if (!this._chromeAdded)
             return;
         for (const target of this._hitTargets)
-            Main.layoutManager.removeChrome(target);
+            Main.layoutManager.untrackChrome(target);
         Main.layoutManager.removeChrome(this.actor);
         this._chromeAdded = false;
     }
@@ -241,10 +254,6 @@ export class PetView {
 
     setPosition(x, y) {
         this.actor.set_position(x, y);
-        for (let i = 0; i < this._hitboxes.length; i++) {
-            const rect = this._hitboxes[i];
-            this._hitTargets[i].set_position(x + rect.x, y + rect.y);
-        }
         this._positionBubble();
     }
 
@@ -310,27 +319,23 @@ export class PetView {
         const target = new St.Button({
             reactive: true,
             can_focus: false,
+            button_mask: St.ButtonMask.ONE,
             track_hover: true,
             accessible_name: 'Abrir painel do Lúmen',
             style: 'background-color: transparent; border: none; padding: 0;',
         });
         target._delegate = this._dragDelegate;
         const draggable = DND.makeDraggable(target, {restoreOnSuccess: false});
-        const clickAction = new Clutter.ClickAction();
-        clickAction.connect('clicked', () => this._activate());
-        draggable.addClickAction(clickAction);
+        target.connect('clicked', () => this._activate());
         draggable.connect('drag-begin', () => {
-            this._onInteraction?.('drag-begin');
             this._startDrag();
+            this._onInteraction?.('drag-begin');
         });
-        draggable.connect('drag-end', (_draggable, _time, accepted) => {
+        draggable.connect('drag-end', () => {
             this._finishDrag();
             if (this._destroying || !this.actor)
                 return;
-            if (accepted) {
-                const [x, y] = this.actor.get_position();
-                this._onPositionChanged?.(x, y);
-            }
+            // The drop target has already saved the normalized position.
             this._onInteraction?.('drag-end');
         });
         // Shell animates a cancelled drag back to its source before emitting
@@ -371,12 +376,11 @@ export class PetView {
             target.visible = Boolean(rect && this._mouseEnabled && this._presentationVisible);
             target.reactive = target.visible;
             target.can_focus = target.visible && i === largest;
-            if (rect)
+            if (rect) {
                 target.set_size(rect.width, rect.height);
+                target.set_position(rect.x, rect.y);
+            }
         }
-        const [x, y] = this.actor.get_position();
-        for (let i = 0; i < this._hitboxes.length; i++)
-            this._hitTargets[i].set_position(x + this._hitboxes[i].x, y + this._hitboxes[i].y);
     }
 
     _queueHoverCheck() {
@@ -412,7 +416,7 @@ export class PetView {
             reactive: false,
         });
         const icon = new St.Icon({
-            gicon: this._visibleFrame.gicon,
+            gicon: this._dragGicon ?? this._visibleFrame.gicon,
             icon_size: this._displaySize,
         });
         icon.set_content_scaling_filters(Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
@@ -471,6 +475,7 @@ export class PetView {
 
     _startDrag() {
         this._dragging = true;
+        this._dragGicon = this._visibleFrame?.gicon;
         this._setHovered(false);
         this.actor.opacity = 0;
         this.refreshDragBounds();
@@ -483,6 +488,7 @@ export class PetView {
 
     _finishDrag() {
         this._dragging = false;
+        this._dragGicon = null;
         if (this.actor)
             this.actor.opacity = 255;
         if (!this._dragOverlay || !this._dragOverlay.get_parent())
@@ -605,6 +611,7 @@ export class PetView {
     }
 
     _showFrame(state, index) {
+        const stateChanged = state !== this._renderState;
         this._renderState = state;
         // Keep the original silhouette while looking at the pointer. Otherwise
         // the pose change itself can move the hit area out from under it.
@@ -619,5 +626,12 @@ export class PetView {
 
         nextFrame.visible = true;
         this._visibleFrame = nextFrame;
+        if (stateChanged && this._chromeAdded && !this._dragging) {
+            const [x, y] = this.actor.get_position();
+            const fitted = normalizeSpritePositionForSave({x, y}, this._displaySize, state,
+                Main.layoutManager.monitors);
+            if (fitted?.wasClamped)
+                this.setPosition(fitted.actor.x, fitted.actor.y);
+        }
     }
 }

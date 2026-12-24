@@ -10,11 +10,17 @@ import {DialogueController} from './lib/dialogue-controller.js';
 import {DialogueTimeout} from './lib/dialogue-timeout.js';
 import {SoundController} from './lib/sound-controller.js';
 import {IntegrationConfigWatcher} from './lib/integration-config.js';
-import {getActorPosition, getSpriteBounds, getSpritePosition, shouldShowSprite} from './lib/sprite-geometry.js';
+import {
+    getActorPosition,
+    getSpriteBounds,
+    getSpritePoseOffset,
+    getSpritePosition,
+    normalizeSpritePositionForSave,
+    shouldShowSprite,
+} from './lib/sprite-geometry.js';
 import {
     getMonitorGeometryKey,
     getPositionPersistence,
-    normalizePositionForSave,
     restoreStoredPosition,
 } from './lib/position-store.js';
 import {
@@ -434,7 +440,7 @@ export default class LumenPetExtension extends Extension {
         if (!geometry)
             Object.assign(stored, getSpritePosition(stored, displaySize));
         const restored = restoreStoredPosition(stored, getSpriteBounds(displaySize), monitors,
-            Main.layoutManager.primaryMonitor);
+            Main.layoutManager.primaryMonitor, getSpritePoseOffset(this._pet.spriteState, displaySize));
         if (!restored)
             return;
         const actor = getActorPosition(restored, displaySize);
@@ -447,14 +453,12 @@ export default class LumenPetExtension extends Extension {
 
         const monitors = Main.layoutManager.monitors;
         const displaySize = this._getDisplaySize();
-        const size = getSpriteBounds(displaySize);
-        const saved = normalizePositionForSave(getSpritePosition({x, y}, displaySize), size, monitors);
+        const saved = normalizeSpritePositionForSave({x, y}, displaySize, this._pet.spriteState, monitors);
         if (!saved)
             return;
 
         if (saved.wasClamped) {
-            const actor = getActorPosition(saved.position, displaySize);
-            this._pet.setPosition(actor.x, actor.y);
+            this._pet.setPosition(saved.actor.x, saved.actor.y);
         }
 
         this._writePosition(saved);
