@@ -1,12 +1,13 @@
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
+import Cogl from 'gi://Cogl';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {AnimationController} from './animation-controller.js';
-import {ANIMATION_MANIFEST} from './animation-manifest.js';
+import {ANIMATION_MANIFEST, SpriteFrameCache, SPRITE_FORMAT} from './animation-manifest.js';
 import {getBubblePlacement} from './bubble-position.js';
 import {PetPanel} from './pet-panel.js';
 import {clipRectangleToMonitors} from './position-store.js';
@@ -59,8 +60,9 @@ export class PetView {
             Clutter.ScalingFilter.NEAREST,
             Clutter.ScalingFilter.NEAREST);
 
-        this._frames = new Map();
-        this._visibleFrame = null;
+        this._frameCache = null;
+        this._visibleFrameKey = null;
+        this._visibleFrameMirrorX = false;
         this._messageTimeoutId = 0;
         this._message = null;
         this._bubbleChromeAdded = false;
@@ -97,34 +99,34 @@ export class PetView {
             this._hitTargets.push(this._createHitTarget());
         this._syncHitboxes('idle');
 
-        for (const animation of ANIMATION_MANIFEST) {
-            const frames = [];
-            const fallback = ANIMATION_MANIFEST.find(candidate => candidate.id === animation.fallback);
-            for (const fileName of animation.files) {
-                let frameFile = extension.dir
-                    .get_child('assets')
-                    .get_child('sprites')
-                    .get_child(fileName);
-                if (!frameFile.query_exists(null) && fallback?.files[0]) {
-                    frameFile = extension.dir
-                        .get_child('assets')
-                        .get_child('sprites')
-                        .get_child(fallback.files[0]);
-                }
-                const icon = new St.Icon({
-                    gicon: new Gio.FileIcon({file: frameFile}),
-                    icon_size: this._displaySize,
-                });
-                icon.set_content_scaling_filters(
-                    Clutter.ScalingFilter.NEAREST,
-                    Clutter.ScalingFilter.NEAREST);
-                icon.set_position(this._spriteX, SPRITE_Y);
-                icon.visible = false;
-                this.actor.add_child(icon);
-                frames.push(icon);
-            }
-            this._frames.set(animation.id, frames);
-        }
+        const spriteDirectory = extension.dir.get_child('assets').get_child('sprites');
+        this._frameCache = new SpriteFrameCache({
+            fileExists: file => spriteDirectory.get_child(file).query_exists(null),
+            loadFile: file => {
+                const pixbuf = GdkPixbuf.Pixbuf.new_from_file(spriteDirectory.get_child(file).get_path());
+                if (pixbuf.width !== SPRITE_FORMAT.width || pixbuf.height !== SPRITE_FORMAT.height || !pixbuf.has_alpha)
+                    throw new Error('Sprite must be a 64×64 image with alpha');
+                const content = St.ImageContent.new_with_preferred_size(SPRITE_FORMAT.width, SPRITE_FORMAT.height);
+                const context = global.stage.context.get_backend().get_cogl_context();
+                if (!content.set_data(context, pixbuf.get_pixels(), Cogl.PixelFormat.RGBA_8888,
+                    pixbuf.width, pixbuf.height, pixbuf.rowstride))
+                    throw new Error('Could not create sprite texture');
+                return content;
+            },
+            onError: (file, error) => console.warn(`Lúmen: cannot load sprite ${file}: ${error.message}`),
+        });
+        // Direct content avoids St.Icon's global, permanent texture cache.
+        this._spriteActor = new Clutter.Actor({
+            content_gravity: Clutter.ContentGravity.RESIZE_FILL,
+            reactive: false,
+            visible: false,
+        });
+        this._spriteActor.set_content_scaling_filters(
+            Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
+        this._spriteActor.set_pivot_point(0.5, 0.5);
+        this._spriteActor.set_size(this._displaySize, this._displaySize);
+        this._spriteActor.set_position(this._spriteX, SPRITE_Y);
+        this.actor.add_child(this._spriteActor);
 
         this.actor.add_child(this._sleepGlyph);
         for (const target of this._hitTargets)
@@ -151,12 +153,8 @@ export class PetView {
         this._bubble.setWidth(this._viewWidth);
         this._panel.setWidth(this._viewWidth);
 
-        for (const frames of this._frames.values()) {
-            for (const frame of frames) {
-                frame.icon_size = displaySize;
-                frame.set_position(this._spriteX, SPRITE_Y);
-            }
-        }
+        this._spriteActor.set_size(displaySize, displaySize);
+        this._spriteActor.set_position(this._spriteX, SPRITE_Y);
 
         const [x, y] = this.actor.get_position();
         this._syncHitboxes(this._hitboxState);
@@ -378,8 +376,10 @@ export class PetView {
         }
         this._destroyAuxiliary();
         this._hitTargets = [];
-        this._frames.clear();
-        this._visibleFrame = null;
+        this._frameCache?.clear();
+        this._frameCache = null;
+        this._spriteActor = null;
+        this._visibleFrameKey = null;
         this._onInteraction = null;
         this._onPositionChanged = null;
         this._onDestroyed = null;
@@ -527,11 +527,15 @@ export class PetView {
             height: this._viewHeight,
             reactive: false,
         });
-        const icon = new St.Icon({
-            gicon: this._dragGicon ?? this._visibleFrame.gicon,
-            icon_size: this._displaySize,
+        const icon = new Clutter.Actor({
+            content: this._dragContent ?? this._spriteActor?.content,
+            content_gravity: Clutter.ContentGravity.RESIZE_FILL,
+            reactive: false,
         });
         icon.set_content_scaling_filters(Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
+        icon.set_pivot_point(0.5, 0.5);
+        icon.set_size(this._displaySize, this._displaySize);
+        icon.scale_x = (this._dragMirror ?? this._visibleFrameMirrorX) ? -1 : 1;
         icon.set_position(this._spriteX, SPRITE_Y);
         actor.add_child(icon);
         return actor;
@@ -601,7 +605,8 @@ export class PetView {
         if (this._destroying || !this.actor)
             return;
         this._dragging = true;
-        this._dragGicon = this._visibleFrame?.gicon;
+        this._dragContent = this._spriteActor?.content;
+        this._dragMirror = this._visibleFrameMirrorX;
         this._setHovered(false);
         this.actor.opacity = 0;
         this.refreshDragBounds();
@@ -609,7 +614,8 @@ export class PetView {
 
     _finishDrag() {
         this._dragging = false;
-        this._dragGicon = null;
+        this._dragContent = null;
+        this._dragMirror = null;
         if (!this._destroying && this.actor)
             this.actor.opacity = 255;
         for (const overlay of [...this._dragOverlays])
@@ -740,24 +746,31 @@ export class PetView {
     _showFrame(state, index) {
         if (this._destroying || !this.actor)
             return;
-        const stateChanged = state !== this._renderState;
-        this._renderState = state;
+        const frame = this._frameCache.get(state, index);
+        const renderState = frame?.state ?? state;
+        const stateChanged = renderState !== this._renderState;
+        this._renderState = renderState;
         // Keep the original silhouette while looking at the pointer. Otherwise
         // the pose change itself can move the hit area out from under it.
-        if (state !== this._hitboxState && !(this._hovered && state === 'looking'))
-            this._syncHitboxes(state);
-        const nextFrame = this._frames.get(state)?.[index];
-        if (!nextFrame || nextFrame === this._visibleFrame)
+        if (renderState !== this._hitboxState && !(this._hovered && renderState === 'looking'))
+            this._syncHitboxes(renderState);
+        if (!frame) {
+            this._spriteActor.visible = false;
+            this._spriteActor.content = null;
+            this._visibleFrameKey = null;
             return;
-
-        if (this._visibleFrame)
-            this._visibleFrame.visible = false;
-
-        nextFrame.visible = true;
-        this._visibleFrame = nextFrame;
+        }
+        const key = `${frame.file}:${frame.mirrorX}`;
+        if (key !== this._visibleFrameKey) {
+            this._spriteActor.content = frame.asset;
+            this._spriteActor.scale_x = frame.mirrorX ? -1 : 1;
+            this._spriteActor.visible = true;
+            this._visibleFrameKey = key;
+            this._visibleFrameMirrorX = frame.mirrorX;
+        }
         if (stateChanged && this._chromeAdded && !this._dragging) {
             const [x, y] = this.actor.get_position();
-            const fitted = normalizeSpritePositionForSave({x, y}, this._displaySize, state,
+            const fitted = normalizeSpritePositionForSave({x, y}, this._displaySize, renderState,
                 Main.layoutManager.monitors);
             if (fitted?.wasClamped)
                 this.setPosition(fitted.actor.x, fitted.actor.y);

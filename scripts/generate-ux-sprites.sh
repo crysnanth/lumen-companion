@@ -7,4 +7,4 @@ trap 'rm -f "$TEMP_DIR/project"; rmdir "$TEMP_DIR"' EXIT
 ln -s "$ROOT_DIR" "$TEMP_DIR/project"
 cd "$ROOT_DIR"
 # GJS 1.82 misdecodes some non-ASCII module paths.
-gjs -m "$TEMP_DIR/project/scripts/generate-ux-sprites.js"
+gjs -m "$TEMP_DIR/project/scripts/generate-ux-sprites.js" "$@"

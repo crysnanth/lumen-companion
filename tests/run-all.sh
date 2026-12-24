@@ -35,6 +35,7 @@ test_files=(
     tests/pet-panel-formatter.test.js
     tests/position-store.test.js
     tests/sound-controller.test.js
+    tests/sprite-catalog.test.js
     tests/sprite-geometry.test.js
     tests/state-machine.test.js
 )
