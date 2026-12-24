@@ -1,7 +1,7 @@
 import {AutonomousWalker} from '../gnome-extension/lib/autonomous-walker.js';
 import {BehaviorController} from '../gnome-extension/lib/behavior-controller.js';
 import {getWorkArea} from '../gnome-extension/lib/monitor-geometry.js';
-import {getPositionPersistence} from '../gnome-extension/lib/position-store.js';
+import {getPositionPersistence, isPositionCoveredByMonitors} from '../gnome-extension/lib/position-store.js';
 
 function assert(condition, message) {
     if (!condition)
@@ -286,11 +286,11 @@ const offsetWalker = new AutonomousWalker({
     now: () => clock.now,
     random: () => 0,
 });
-offsetWalker.start({durationMs: 300, speed: 200, direction: 'right'});
-clock.advance(360);
-assert(offsetPosition.x < offsetEast.x && offsetPosition.y === 100,
-    'pet reflects at an offset monitor edge when it is outside the shared usable band');
-assert(offsetLargestStep <= 13, 'offset monitor layouts never teleport the pet across the shared band');
+offsetWalker.start({durationMs: 6000, speed: 200, direction: 'right'});
+clock.advance(5000);
+assert(offsetPosition.x > offsetEast.x && offsetPosition.y >= offsetEast.y + 12,
+    'pet gradually aligns with the usable shared band before crossing an offset monitor');
+assert(offsetLargestStep <= 12.00001, 'offset monitor layouts never teleport the pet across the shared band');
 offsetWalker.destroy();
 
 const tallWest = {index: 7, x: 0, y: 0, width: 1000, height: 1000};
@@ -402,6 +402,49 @@ clock.advance(360);
 assert(shortPosition.x < shortEast.x && shortPosition.y === 100,
     'monitors with an overlap shorter than the pet cannot be crossed');
 shortWalker.destroy();
+
+// An offset neighbor is reachable through its shared band in every direction.
+// Steering and crossing remain within the configured distance on each tick.
+for (const direction of ['left', 'right', 'up', 'down']) {
+    for (const speed of [50, 220]) {
+        const horizontal = direction === 'left' || direction === 'right';
+        const negative = direction === 'left' || direction === 'up';
+        const current = {index: 0, x: 0, y: 0, width: 1000, height: 800};
+        const next = horizontal
+            ? {index: 1, x: negative ? -800 : 1000, y: 400, width: 800, height: 600}
+            : {index: 1, x: 500, y: negative ? -600 : 800, width: 800, height: 600};
+        const monitors = [current, next];
+        const size = {width: 160, height: 160};
+        const offsetClock = new FakeClock();
+        let point = {x: horizontal ? (negative ? 12 : 828) : 100,
+            y: horizontal ? 100 : (negative ? 12 : 628)};
+        const destination = getWorkArea(next);
+        let arrived = false;
+        const walker = new AutonomousWalker({
+            getPosition: () => point,
+            setPosition: (x, y) => {
+                assert(Math.hypot(x - point.x, y - point.y) <= speed * 0.06 + 0.00001,
+                    'offset steering respects the speed limit');
+                point = {x, y};
+                assert(isPositionCoveredByMonitors(point, size, monitors),
+                    'offset steering and crossing keep the sprite on active monitors');
+                arrived = x >= destination.x && y >= destination.y &&
+                    x + size.width <= destination.right + 0.00001 &&
+                    y + size.height <= destination.bottom + 0.00001;
+            },
+            getSize: () => size,
+            getMonitors: () => monitors,
+            schedule: offsetClock.schedule,
+            cancel: offsetClock.cancel,
+            now: () => offsetClock.now,
+        });
+        assert(walker.start({durationMs: 30000, speed, direction}), 'offset walk starts');
+        for (let i = 0; i < 490 && !arrived; i++)
+            offsetClock.advance(60);
+        assert(arrived, `${direction} offset monitor is reachable at ${speed}px/s`);
+        walker.destroy();
+    }
+}
 
 // Crossing a seam must use at most one normal walking step, including when
 // the destination's inset is recovered. Check each tick in all directions.

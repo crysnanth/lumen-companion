@@ -8,8 +8,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {AnimationController} from './animation-controller.js';
 import {ANIMATION_MANIFEST} from './animation-manifest.js';
 import {getBubblePlacement} from './bubble-position.js';
-import {getMonitorBounds} from './monitor-geometry.js';
 import {PetPanel} from './pet-panel.js';
+import {clipRectangleToMonitors} from './position-store.js';
 import {SpeechBubble} from './speech-bubble.js';
 import {
     containsSpritePoint,
@@ -33,6 +33,8 @@ export class PetView {
         this._spriteX = (this._viewWidth - BASE_DISPLAY_SIZE) / 2;
         this._hitTargets = [];
         this._hitboxes = [];
+        this._appliedHitboxes = [];
+        this._hitboxesUnclipped = false;
         this._hitboxState = 'idle';
         this._mouseEnabled = true;
         this._presentationVisible = true;
@@ -78,27 +80,7 @@ export class PetView {
             visible: false,
             style: 'color: #B9F8FF; font-weight: bold; font-size: 15px;',
         });
-        this._dragOverlay = new St.Widget({
-            width: global.stage.width,
-            height: global.stage.height,
-            reactive: true,
-            can_focus: false,
-            visible: false,
-        });
-        this._dragOverlay.connect('destroy', () => {
-            this._dragOverlay = null;
-        });
-        this._dragOverlay._delegate = {
-            acceptDrop: (source, dragActor) => {
-                if (source !== this._dragDelegate)
-                    return false;
-
-                const [x, y] = dragActor.get_position();
-                this.setPosition(x, y);
-                this._onPositionChanged?.(x, y);
-                return true;
-            },
-        };
+        this._dragOverlays = [];
 
         // The drag image is independent of the original actor, which is hidden
         // during the drag. Shell uses the source position to retain the pointer
@@ -269,18 +251,46 @@ export class PetView {
     }
 
     refreshDragBounds() {
-        if (this._destroying || !this._dragging || !this._dragOverlay)
+        if (this._destroying || !this._dragging)
             return;
-        const bounds = getMonitorBounds(Main.layoutManager.monitors) ??
-            {x: 0, y: 0, width: global.stage.width, height: global.stage.height};
-        this._dragOverlay.set_position(bounds.x, bounds.y);
-        this._dragOverlay.set_size(bounds.width, bounds.height);
+        const monitors = Main.layoutManager.monitors;
+        while (this._dragOverlays.length > monitors.length)
+            this._destroyDragOverlay(this._dragOverlays[this._dragOverlays.length - 1]);
+        for (let i = 0; i < monitors.length; i++) {
+            const monitor = monitors[i];
+            let overlay = this._dragOverlays[i];
+            if (!overlay) {
+                overlay = new St.Widget({reactive: true, can_focus: false});
+                overlay.connect('destroy', () => {
+                    this._dragOverlays = this._dragOverlays.filter(item => item !== overlay);
+                });
+                overlay._delegate = {acceptDrop: (source, dragActor) => {
+                    if (source !== this._dragDelegate)
+                        return false;
+                    const [x, y] = dragActor.get_position();
+                    this.setPosition(x, y);
+                    this._onPositionChanged?.(x, y);
+                    return true;
+                }};
+                this._dragOverlays.push(overlay);
+                Main.layoutManager.addTopChrome(overlay, {affectsStruts: false, affectsInputRegion: true});
+            }
+            overlay.set_position(monitor.x, monitor.y);
+            overlay.set_size(monitor.width, monitor.height);
+        }
+    }
+
+    _destroyDragOverlay(overlay) {
+        if (overlay.get_parent())
+            Main.layoutManager.removeChrome(overlay);
+        overlay.destroy();
     }
 
     setPosition(x, y) {
         if (this._destroying)
             return;
         this.actor.set_position(x, y);
+        this._updateHitTargets();
         this._positionBubble();
     }
 
@@ -354,8 +364,6 @@ export class PetView {
         this._finishDrag();
         this._removeBubbleChrome();
         this._bubble.destroy();
-        this._dragOverlay?.destroy();
-        this._dragOverlay = null;
     }
 
     _onActorDestroyed() {
@@ -435,17 +443,50 @@ export class PetView {
     _syncHitboxes(state) {
         this._hitboxState = state;
         this._hitboxes = getSpriteHitboxes(state, this._displaySize);
-        const largest = this._hitboxes.reduce((best, rect, index, all) =>
-            rect.width * rect.height > all[best].width * all[best].height ? index : best, 0);
+        this._updateHitTargets(true);
+    }
+
+    _updateHitTargets(force = false) {
+        if (!this.actor)
+            return;
+        const [actorX, actorY] = this.actor.get_position();
+        const monitors = Main.layoutManager.monitors;
+        const spriteX = actorX + this._displaySize / 2;
+        const spriteY = actorY + SPRITE_Y;
+        const fullyOnMonitor = monitors.some(monitor => spriteX >= monitor.x && spriteY >= monitor.y &&
+            spriteX + this._displaySize <= monitor.x + monitor.width &&
+            spriteY + this._displaySize <= monitor.y + monitor.height);
+        if (!force && fullyOnMonitor && this._hitboxesUnclipped)
+            return;
+        this._hitboxesUnclipped = fullyOnMonitor;
+        const clipped = fullyOnMonitor ? this._hitboxes : this._hitboxes.map(rect => {
+            const absolute = clipRectangleToMonitors({...rect, x: actorX + rect.x, y: actorY + rect.y}, monitors);
+            return absolute ? {...absolute, x: absolute.x - actorX, y: absolute.y - actorY} : null;
+        });
+        let largest = -1;
+        for (let i = 0; i < clipped.length; i++) {
+            if (clipped[i] && (largest < 0 ||
+                clipped[i].width * clipped[i].height > clipped[largest].width * clipped[largest].height))
+                largest = i;
+        }
         for (let i = 0; i < this._hitTargets.length; i++) {
             const target = this._hitTargets[i];
-            const rect = this._hitboxes[i];
-            target.visible = Boolean(rect && this._mouseEnabled && this._presentationVisible);
-            target.reactive = target.visible;
-            target.can_focus = target.visible && i === largest;
+            const rect = clipped[i];
+            const visible = Boolean(rect && this._mouseEnabled && this._presentationVisible);
+            if (target.visible !== visible) {
+                target.visible = visible;
+                target.reactive = visible;
+            }
+            const canFocus = visible && i === largest;
+            if (target.can_focus !== canFocus)
+                target.can_focus = canFocus;
             if (rect) {
-                target.set_size(rect.width, rect.height);
-                target.set_position(rect.x, rect.y);
+                const previous = this._appliedHitboxes[i];
+                if (!previous || previous.width !== rect.width || previous.height !== rect.height)
+                    target.set_size(rect.width, rect.height);
+                if (!previous || previous.x !== rect.x || previous.y !== rect.y)
+                    target.set_position(rect.x, rect.y);
+                this._appliedHitboxes[i] = rect;
             }
         }
     }
@@ -557,18 +598,13 @@ export class PetView {
     }
 
     _startDrag() {
-        if (this._destroying || !this.actor || !this._dragOverlay)
+        if (this._destroying || !this.actor)
             return;
         this._dragging = true;
         this._dragGicon = this._visibleFrame?.gicon;
         this._setHovered(false);
         this.actor.opacity = 0;
         this.refreshDragBounds();
-        this._dragOverlay.visible = true;
-        Main.layoutManager.addTopChrome(this._dragOverlay, {
-            affectsStruts: false,
-            affectsInputRegion: true,
-        });
     }
 
     _finishDrag() {
@@ -576,11 +612,8 @@ export class PetView {
         this._dragGicon = null;
         if (!this._destroying && this.actor)
             this.actor.opacity = 255;
-        if (!this._dragOverlay || !this._dragOverlay.get_parent())
-            return;
-
-        Main.layoutManager.removeChrome(this._dragOverlay);
-        this._dragOverlay.visible = false;
+        for (const overlay of [...this._dragOverlays])
+            this._destroyDragOverlay(overlay);
     }
 
     _renderMessage() {

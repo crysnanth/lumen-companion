@@ -21,6 +21,7 @@ import {
 import {
     getMonitorGeometryKey,
     getPositionPersistence,
+    MonitorLayoutState,
     restoreStoredPosition,
 } from './lib/position-store.js';
 import {
@@ -42,6 +43,8 @@ function clamp(value, minimum, maximum) {
 export default class LumenPetExtension extends Extension {
     enable() {
         this._shuttingDown = false;
+        this._monitorLayout = new MonitorLayoutState(Main.layoutManager.monitors);
+        this._hasUsableMonitor = true;
         this._shutdownSignalId = global.connect('shutdown', () => this._shutdown());
         this._settings = this.getSettings();
         this._pet = new PetView(this, (x, y) => this._savePosition(x, y), interaction => {
@@ -72,7 +75,10 @@ export default class LumenPetExtension extends Extension {
             },
             setPosition: (x, y) => {
                 const actor = getActorPosition({x, y}, this._getDisplaySize());
+                const [oldX, oldY] = this._pet.actor.get_position();
                 this._pet.setPosition(actor.x, actor.y);
+                const [newX, newY] = this._pet.actor.get_position();
+                this._monitorLayout.noteMovement({x: oldX, y: oldY}, {x: newX, y: newY});
             },
             getSize: () => getSpriteBounds(this._getDisplaySize()),
             getMonitors: () => Main.layoutManager.monitors,
@@ -162,13 +168,23 @@ export default class LumenPetExtension extends Extension {
         this._updateFullscreenTracking();
 
         this._restorePosition();
+        this._reconcileMonitorLayout();
         this._updateFullscreenBehavior();
         this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
+            if (this._shuttingDown || !this._pet?.actor)
+                return;
             this._pet.refreshDragBounds();
             this._restoringMonitors = true;
-            this._behavior.cancelCurrent();
-            this._restoringMonitors = false;
-            this._restorePosition();
+            try {
+                this._behavior.cancelCurrent();
+                this._reconcileMonitorLayout();
+            } finally {
+                this._restoringMonitors = false;
+            }
+            if (this._hasUsableMonitor && this._monitorLayout.hasPendingMovement) {
+                const [x, y] = this._pet.actor.get_position();
+                this._persistPosition(x, y);
+            }
             this._updateFullscreenBehavior();
         });
         this._fullscreenSignalId = global.display.connect('in-fullscreen-changed',
@@ -176,8 +192,18 @@ export default class LumenPetExtension extends Extension {
         this._petSizeChangedId = this._settings.connect('changed::pet-size', () => {
             this._finishDialogue();
             this._pet.setSize(this._getDisplaySize());
-            const [x, y] = this._pet.actor.get_position();
-            this._savePosition(x, y);
+            this._reconcileMonitorLayout();
+            if (!this._hasUsableMonitor) {
+                this._updateFullscreenBehavior();
+                return;
+            }
+            // Resizing a forced fallback is not a user move. Keep the saved
+            // preference for the disconnected monitor until the pet moves.
+            if (!this._monitorLayout.hasReturnPosition) {
+                const [x, y] = this._pet.actor.get_position();
+                this._savePosition(x, y);
+            }
+            this._updateFullscreenBehavior();
         });
         this._animationsChangedId = this._settings.connect('changed::animations-enabled', () => {
             this._finishDialogue();
@@ -431,7 +457,7 @@ export default class LumenPetExtension extends Extension {
         if (this._shuttingDown || !this._behavior || !this._settings || !this._pet?.actor)
             return;
         const [x, y] = this._pet.actor.get_position();
-        const visible = shouldShowSprite({
+        const visible = this._hasUsableMonitor && Main.layoutManager.monitors.length > 0 && shouldShowSprite({
             hideInFullscreen: this._settings.get_boolean('hide-in-fullscreen'),
             actorPosition: {x, y},
             displaySize: this._getDisplaySize(),
@@ -443,6 +469,28 @@ export default class LumenPetExtension extends Extension {
             this._behavior.resume('fullscreen');
         else
             this._behavior.pause('fullscreen');
+    }
+
+    _reconcileMonitorLayout() {
+        const monitors = Main.layoutManager.monitors;
+        if (!this._pet?.actor || !monitors.length) {
+            this._hasUsableMonitor = false;
+            return;
+        }
+
+        if (!this._monitorLayout.hasMonitors)
+            this._restorePosition();
+        const displaySize = this._getDisplaySize();
+        const size = getSpriteBounds(displaySize);
+        const [x, y] = this._pet.actor.get_position();
+        const position = getSpritePosition({x, y}, displaySize);
+        const workArea = index => Main.layoutManager.getWorkAreaForMonitor(index);
+        const result = this._monitorLayout.reconcile(position, size, monitors, workArea);
+        this._hasUsableMonitor = Boolean(result);
+        if (!result)
+            return;
+        const actor = getActorPosition(result, displaySize);
+        this._pet.setPosition(actor.x, actor.y);
     }
 
     _restorePosition() {
@@ -486,11 +534,13 @@ export default class LumenPetExtension extends Extension {
         }
 
         this._writePosition(saved);
+        this._monitorLayout.markSaved();
         this._updateFullscreenBehavior();
     }
 
     _persistPosition(x, y) {
-        if (!this._settings || !Main.layoutManager.monitors.length || !this._pet || this._restoringMonitors)
+        if (!this._settings || !Main.layoutManager.monitors.length || !this._pet || this._restoringMonitors ||
+            !this._monitorLayout.hasPendingMovement)
             return;
         const displaySize = this._getDisplaySize();
         const saved = getPositionPersistence(getSpritePosition({x, y}, displaySize),
@@ -498,6 +548,7 @@ export default class LumenPetExtension extends Extension {
         if (!saved)
             return;
         this._writePosition(saved);
+        this._monitorLayout.markSaved();
     }
 
     _writePosition(saved) {
