@@ -27,6 +27,8 @@ assert(!policy.canClick() && !policy.beginDrag() && !policy.canOpenMenu(), 'a me
 policy.menuOpen = false;
 policy.enabled = false;
 assert(!policy.canClick() && !policy.beginDrag() && !policy.canOpenMenu(), 'disabled interactions reject input');
+assert(policy.canClick(1, {keyboard: true}) && policy.canOpenMenu({keyboard: true}) && !policy.beginDrag(),
+    'keyboard access remains available when pointer interactions are disabled');
 policy.enabled = true;
 policy.visible = false;
 assert(!policy.canClick() && !policy.beginDrag() && !policy.canOpenMenu(), 'hidden interactions reject input');

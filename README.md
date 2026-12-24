@@ -28,7 +28,7 @@ Em Wayland, saia da sessão GNOME e entre novamente para recarregar os módulos.
 gnome-extensions prefs lumen-pet@meu-pet.local
 ```
 
-As opções incluem tamanho, animações, sons (ligados por padrão), ocultação em tela cheia (desligada por padrão) e a página **Comportamento**. Ações espontâneas começam habilitadas com pausas longas; caminhada automática começa desabilitada. Movimento reduzido impede caminhada e mantém poses estáticas. Conversas locais são opcionais e não usam rede ou IA.
+As opções incluem tamanho, animações, sons (ligados por padrão), ocultação em tela cheia (ligada por padrão) e a página **Comportamento**. Ações espontâneas começam habilitadas com pausas longas. A caminhada automática começa desabilitada e, quando ativada, fica restrita ao monitor atual até que a exploração de todos os monitores seja habilitada. É possível pausar movimentos a qualquer momento. O Lúmen respeita a preferência de animação do GNOME. Conversas locais são opcionais e não usam rede ou IA.
 
 ## Testar eventos
 

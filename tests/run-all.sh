@@ -21,6 +21,7 @@ test_files=(
     tests/autonomous-walker.test.js
     tests/behavior-animation.test.js
     tests/behavior-controller.test.js
+    tests/behavior-preferences.test.js
     tests/bubble-focus.test.js
     tests/bubble-message.test.js
     tests/bubble-position.test.js

@@ -58,6 +58,7 @@ export class PetView {
         this._sleepSourceId = 0;
         this._sleepGlyphIndex = 0;
         this._dragging = false;
+        this._activeDragTarget = null;
         this._chromeAdded = false;
         this.actor = new St.Widget({
             width: this._viewWidth,
@@ -237,7 +238,8 @@ export class PetView {
             return;
         this._mouseEnabled = Boolean(enabled);
         this._interactionPolicy.enabled = this._mouseEnabled;
-        this._focusProxy.visible = this._mouseEnabled;
+        if (!this._mouseEnabled && this._activeDragTarget)
+            this._cancelActiveDrag();
         this._syncHitboxes(this._hitboxState);
         if (!this._mouseEnabled) {
             this._destroyQuickMenu();
@@ -485,7 +487,7 @@ export class PetView {
                 }))
                     return;
             }
-            this._activate();
+            this._activate(1, {keyboard: event?.type() !== Clutter.EventType.BUTTON_RELEASE});
         });
         target.connect('button-press-event', (_actor, event) => {
             if (event.get_button() === 3 && this._openQuickMenu())
@@ -503,6 +505,7 @@ export class PetView {
         draggable.connect('drag-begin', () => {
             if (this._destroying)
                 return;
+            this._activeDragTarget = target;
             this._startDrag();
             this._onInteraction?.('drag-begin');
         });
@@ -539,21 +542,21 @@ export class PetView {
             }
             if (![Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(key))
                 return Clutter.EVENT_PROPAGATE;
-            this._activate();
+            this._activate(1, {keyboard: true});
             return Clutter.EVENT_STOP;
         });
         return target;
     }
 
     _focusInteraction() {
-        if (this._destroying || !this._mouseEnabled || !this._presentationVisible)
+        if (this._destroying || !this._presentationVisible)
             return;
         this._hitTargets.find(target => target.visible && target.can_focus)?.grab_key_focus();
     }
 
     _openQuickMenu(keyboard = false) {
         if (this._destroying || !this._quickActionsEnabled || !this._presentation.allowsQuickActions ||
-            !this._interactionPolicy.canOpenMenu())
+            !this._interactionPolicy.canOpenMenu({keyboard}))
             return false;
         const options = this._onInteraction?.('quick-menu-request') ?? {};
         if (!this._quickMenu) {
@@ -585,7 +588,10 @@ export class PetView {
                 }
             });
         }
-        this._quickMenuItems.get('walk').setSensitive(Boolean(options.walkingAllowed));
+        for (const [id, item] of this._quickMenuItems) {
+            if (id !== 'stop')
+                item.setSensitive(options.actionsAllowed !== false && (id !== 'walk' || Boolean(options.walkingAllowed)));
+        }
         this._pendingQuickAction = null;
         this._quickMenu.open();
         if (keyboard)
@@ -610,8 +616,8 @@ export class PetView {
         this._quickMenuItems.clear();
     }
 
-    _activate(count = 1) {
-        if (this._destroying || !this._interactionPolicy.canClick(count))
+    _activate(count = 1, options = {}) {
+        if (this._destroying || !this._interactionPolicy.canClick(count, options))
             return;
         if (this._onInteraction)
             this._onInteraction('click');
@@ -653,11 +659,11 @@ export class PetView {
         for (let i = 0; i < this._hitTargets.length; i++) {
             const target = this._hitTargets[i];
             const rect = clipped[i];
-            const visible = Boolean(rect && this._mouseEnabled && this._presentationVisible);
-            if (target.visible !== visible) {
+            const visible = Boolean(rect && this._presentationVisible);
+            if (target.visible !== visible)
                 target.visible = visible;
-                target.reactive = visible;
-            }
+            if (target.reactive !== (visible && this._mouseEnabled))
+                target.reactive = visible && this._mouseEnabled;
             const canFocus = visible && i === largest;
             if (target.can_focus !== canFocus)
                 target.can_focus = canFocus;
@@ -809,8 +815,31 @@ export class PetView {
         this.refreshDragBounds();
     }
 
+    _cancelActiveDrag() {
+        const target = this._activeDragTarget;
+        const index = this._hitTargets.indexOf(target);
+        this._activeDragTarget = null;
+        if (index < 0 || !this.actor)
+            return;
+        // Destroying the source asks Shell's draggable to cancel its grab.
+        // Replace it first so drag-end callbacks only see live hit targets.
+        if (this._chromeAdded)
+            Main.layoutManager.untrackChrome(target);
+        const replacement = this._createHitTarget();
+        this._hitTargets[index] = replacement;
+        this._appliedHitboxes[index] = null;
+        this.actor.add_child(replacement);
+        if (this._chromeAdded) {
+            Main.layoutManager.trackChrome(replacement, {
+                affectsStruts: false, affectsInputRegion: true, trackFullscreen: false,
+            });
+        }
+        target.destroy();
+    }
+
     _finishDrag() {
         const wasDragging = this._dragging;
+        this._activeDragTarget = null;
         this._dragging = false;
         this._interactionPolicy.endDrag();
         if (wasDragging && !this._destroying && !this._dragGuardId) {
