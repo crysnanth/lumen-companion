@@ -26,3 +26,5 @@ Em uma sessão GNOME Shell/Wayland, com um aplicativo atrás da área transparen
 5. Desative as interações e o menu nas preferências, depois desabilite e reabilite a extensão durante um gesto. Confira que não restam menus, overlays ou fontes ativos.
 
 Os testes automatizados não simulam o compositor nem medem acesso por leitores de tela. A navegação real, o foco e a passagem de entrada precisam da verificação acima.
+
+A regressão de retorno de alerta com hover estacionário é coberta em `tests/hover-recovery.test.js`. O teste verifica que a guarda compartilhada de abertura por mouse e teclado volta a permitir o menu em idle, permanece bloqueada durante a conclusão e não é liberada por uma conclusão antiga após um novo alerta.

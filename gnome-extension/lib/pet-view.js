@@ -12,6 +12,7 @@ import {ANIMATION_MANIFEST, SpriteFrameCache, SPRITE_FORMAT} from './animation-m
 import {getBubblePlacement} from './bubble-position.js';
 import {getGazeDirection, InteractionPolicy} from './interaction-policy.js';
 import {PetPanel} from './pet-panel.js';
+import {PresentationState} from './presentation-state.js';
 import {clipRectangleToMonitors} from './position-store.js';
 import {SpeechBubble} from './speech-bubble.js';
 import {
@@ -51,7 +52,7 @@ export class PetView {
         this._quickMenuManager = null;
         this._quickMenuItems = new Map();
         this._pendingQuickAction = null;
-        this._presentedState = 'idle';
+        this._presentation = new PresentationState();
         this._hoverCheckId = 0;
         this._animationsEnabled = true;
         this._sleepSourceId = 0;
@@ -81,7 +82,6 @@ export class PetView {
         this._bubbleControlsChromeAdded = false;
         this._bubbleTrackFullscreen = false;
         this._bubbleMonitor = null;
-        this._agentState = 'idle';
         this._autonomousAction = null;
         this._panel = new PetPanel(this._viewWidth);
         this._bubble = new SpeechBubble();
@@ -157,8 +157,7 @@ export class PetView {
         this._animation = new AnimationController((state, index) => {
             this._showFrame(state, index);
         }, ANIMATION_MANIFEST, {onComplete: state => {
-            if (state === 'completed')
-                this._presentedState = this._agentState;
+            this._presentation.complete(state);
             this._onAnimationCompleted?.(state);
         }});
         this._animation.setState('idle');
@@ -198,18 +197,17 @@ export class PetView {
     setBaseState(state, resumeState = 'idle') {
         if (this._destroying)
             return;
-        // Remember the underlying agent state when a transient animation
-        // completes. Ending an autonomous action must never replay it.
-        this._agentState = state === 'completed' ? resumeState : state;
+        // A base-only update can follow a recovered hover or another action.
+        // Keep the menu guard in sync even when the animation is preserved.
+        this._presentation.setBaseState(state, resumeState);
     }
 
     setState(state, resumeState = 'idle') {
         if (this._destroying)
             return;
-        this._presentedState = state;
+        this.setBaseState(state, resumeState);
         if (state !== 'idle')
             this._closeQuickMenu();
-        this.setBaseState(state, resumeState);
         this._animation.setState(state, resumeState);
     }
 
@@ -217,7 +215,7 @@ export class PetView {
         if (this._destroying)
             return;
         this._autonomousAction = action;
-        this._animation.setAutonomousAction(action, this._agentState);
+        this._animation.setAutonomousAction(action, this._presentation.agent);
         this._updateSleepEffect();
     }
 
@@ -538,7 +536,7 @@ export class PetView {
     }
 
     _openQuickMenu(keyboard = false) {
-        if (this._destroying || !this._quickActionsEnabled || this._presentedState !== 'idle' ||
+        if (this._destroying || !this._quickActionsEnabled || !this._presentation.allowsQuickActions ||
             !this._interactionPolicy.canOpenMenu())
             return false;
         const options = this._onInteraction?.('quick-menu-request') ?? {};
