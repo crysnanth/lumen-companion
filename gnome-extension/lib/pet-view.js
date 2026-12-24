@@ -21,10 +21,12 @@ const BASE_DISPLAY_SIZE = 128;
 const MESSAGE_TIMEOUT_MS = 5000;
 
 export class PetView {
-    constructor(extension, onPositionChanged, onInteraction = null) {
+    constructor(extension, onPositionChanged, onInteraction = null, onDestroyed = null) {
         this._extension = extension;
         this._onPositionChanged = onPositionChanged;
         this._onInteraction = onInteraction;
+        this._onDestroyed = onDestroyed;
+        this._destroying = false;
         this._displaySize = BASE_DISPLAY_SIZE;
         this._viewWidth = BASE_DISPLAY_SIZE * 2;
         this._viewHeight = BASE_DISPLAY_SIZE + 80;
@@ -47,6 +49,10 @@ export class PetView {
             reactive: false,
             can_focus: false,
         });
+        // Clutter emits destroy before its default handler destroys children.
+        // Stop callbacks here even when Shell tears down the actor before
+        // calling the extension's disable().
+        this.actor.connect('destroy', () => this._onActorDestroyed());
         this.actor.set_content_scaling_filters(
             Clutter.ScalingFilter.NEAREST,
             Clutter.ScalingFilter.NEAREST);
@@ -78,6 +84,9 @@ export class PetView {
             reactive: true,
             can_focus: false,
             visible: false,
+        });
+        this._dragOverlay.connect('destroy', () => {
+            this._dragOverlay = null;
         });
         this._dragOverlay._delegate = {
             acceptDrop: (source, dragActor) => {
@@ -145,6 +154,8 @@ export class PetView {
     }
 
     setSize(displaySize) {
+        if (this._destroying)
+            return;
         if (![96, BASE_DISPLAY_SIZE, 160].includes(displaySize))
             return;
         if (displaySize === this._displaySize)
@@ -176,27 +187,37 @@ export class PetView {
     }
 
     setState(state, resumeState = 'idle') {
+        if (this._destroying)
+            return;
         this._agentState = state;
         this._animation.setState(state, resumeState);
     }
 
     setAutonomousAction(action) {
+        if (this._destroying)
+            return;
         this._autonomousAction = action;
         this._animation.setState(action?.animation ?? this._agentState);
         this._updateSleepEffect();
     }
 
     setAnimationsEnabled(enabled) {
+        if (this._destroying)
+            return;
         this._animationsEnabled = Boolean(enabled);
         this._animation.setAnimationsEnabled(enabled);
         this._updateSleepEffect();
     }
 
     setWalkSpeed(speed) {
+        if (this._destroying)
+            return;
         this._animation.setWalkSpeed(speed);
     }
 
     setMouseInteractionsEnabled(enabled) {
+        if (this._destroying)
+            return;
         this._mouseEnabled = Boolean(enabled);
         this._syncHitboxes(this._hitboxState);
         if (!this._mouseEnabled)
@@ -204,6 +225,8 @@ export class PetView {
     }
 
     setPresentationVisible(visible) {
+        if (this._destroying)
+            return;
         visible = Boolean(visible);
         if (this._presentationVisible === visible)
             return;
@@ -219,7 +242,7 @@ export class PetView {
     }
 
     addChrome() {
-        if (this._chromeAdded)
+        if (this._destroying || this._chromeAdded)
             return;
         Main.layoutManager.addTopChrome(this.actor, {
             affectsStruts: false, affectsInputRegion: false, trackFullscreen: false,
@@ -244,7 +267,7 @@ export class PetView {
     }
 
     refreshDragBounds() {
-        if (!this._dragging)
+        if (this._destroying || !this._dragging || !this._dragOverlay)
             return;
         const bounds = getMonitorBounds(Main.layoutManager.monitors) ??
             {x: 0, y: 0, width: global.stage.width, height: global.stage.height};
@@ -253,21 +276,29 @@ export class PetView {
     }
 
     setPosition(x, y) {
+        if (this._destroying)
+            return;
         this.actor.set_position(x, y);
         this._positionBubble();
     }
 
     updatePanel(snapshot) {
+        if (this._destroying)
+            return;
         this._panel.update(snapshot);
     }
 
     togglePanel() {
+        if (this._destroying)
+            return;
         this._panel.actor.visible = !this._panel.actor.visible;
         this._onInteraction?.(this._panel.actor.visible ? 'panel-open' : 'panel-close');
         this._renderMessage();
     }
 
     showMessage(title, message, persistent = false, actions = [], metadata = '') {
+        if (this._destroying)
+            return;
         this._removeMessageTimeout();
         this._message = {title, message, persistent, actions, metadata};
         this._renderMessage();
@@ -278,6 +309,8 @@ export class PetView {
                 MESSAGE_TIMEOUT_MS,
                 () => {
                     this._messageTimeoutId = 0;
+                    if (this._destroying)
+                        return GLib.SOURCE_REMOVE;
                     this._message = null;
                     this._hideBubble();
                     return GLib.SOURCE_REMOVE;
@@ -286,33 +319,61 @@ export class PetView {
     }
 
     hideMessage() {
+        if (this._destroying)
+            return;
         this._removeMessageTimeout();
         this._message = null;
         this._hideBubble();
     }
 
     destroy() {
+        if (this._destroying)
+            return;
         this._destroying = true;
+        this._stopCallbacks();
+        this.removeChrome();
+        this._destroyAuxiliary();
+        // The actor owns the panel, frames and hit targets.
+        this.actor?.destroy();
+    }
+
+    _stopCallbacks() {
+        this._animation?.destroy();
+        this._animation = null;
         this._stopSleepEffect();
         if (this._hoverCheckId) {
             GLib.Source.remove(this._hoverCheckId);
             this._hoverCheckId = 0;
         }
         this._removeMessageTimeout();
-        this._animation.destroy();
+    }
+
+    _destroyAuxiliary() {
         this._finishDrag();
-        this.removeChrome();
-        this._panel.destroy();
         this._removeBubbleChrome();
         this._bubble.destroy();
-        for (const target of this._hitTargets)
-            target.destroy();
+        this._dragOverlay?.destroy();
+        this._dragOverlay = null;
+    }
+
+    _onActorDestroyed() {
+        const onDestroyed = this._destroying ? null : this._onDestroyed;
+        this._destroying = true;
+        this.actor = null;
+        this._stopCallbacks();
+        if (this._chromeAdded) {
+            for (const target of this._hitTargets)
+                Main.layoutManager.untrackChrome(target);
+            this._chromeAdded = false;
+        }
+        this._destroyAuxiliary();
         this._hitTargets = [];
-        this._dragOverlay.destroy();
         this._frames.clear();
         this._visibleFrame = null;
-        this.actor.destroy();
-        this.actor = null;
+        this._onInteraction = null;
+        this._onPositionChanged = null;
+        this._onDestroyed = null;
+        onDestroyed?.();
     }
 
     _createHitTarget() {
@@ -328,6 +389,8 @@ export class PetView {
         const draggable = DND.makeDraggable(target, {restoreOnSuccess: false});
         target.connect('clicked', () => this._activate());
         draggable.connect('drag-begin', () => {
+            if (this._destroying)
+                return;
             this._startDrag();
             this._onInteraction?.('drag-begin');
         });
@@ -359,6 +422,8 @@ export class PetView {
     }
 
     _activate() {
+        if (this._destroying)
+            return;
         if (this._onInteraction)
             this._onInteraction('click');
         else
@@ -390,6 +455,8 @@ export class PetView {
         // Check after both events have been dispatched.
         this._hoverCheckId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._hoverCheckId = 0;
+            if (this._destroying || !this.actor)
+                return GLib.SOURCE_REMOVE;
             const [pointerX, pointerY] = global.get_pointer();
             const [x, y] = this.actor.get_position();
             const hovered = this._mouseEnabled && this._presentationVisible && !this._dragging &&
@@ -401,6 +468,8 @@ export class PetView {
     }
 
     _setHovered(hovered) {
+        if (this._destroying)
+            return;
         if (this._hovered === hovered)
             return;
         this._hovered = hovered;
@@ -426,6 +495,8 @@ export class PetView {
     }
 
     _updateSleepEffect() {
+        if (this._destroying)
+            return;
         const sleeping = this._autonomousAction?.id === 'sleep' &&
             this._animationsEnabled && this._presentationVisible;
         if (!sleeping) {
@@ -436,6 +507,8 @@ export class PetView {
             return;
         this._sleepGlyphIndex = 0;
         const showGlyph = () => {
+            if (this._destroying)
+                return;
             const glyphs = ['Z', 'Zz', 'Zzz…'];
             const y = SPRITE_Y + this._displaySize * 0.43;
             this._sleepGlyph.remove_all_transitions();
@@ -451,9 +524,15 @@ export class PetView {
             });
         };
         showGlyph();
+        if (this._destroying)
+            return;
         this._sleepSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1700, () => {
+            if (this._destroying) {
+                this._sleepSourceId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
             showGlyph();
-            return GLib.SOURCE_CONTINUE;
+            return this._destroying ? GLib.SOURCE_REMOVE : GLib.SOURCE_CONTINUE;
         });
     }
 
@@ -462,8 +541,10 @@ export class PetView {
             GLib.Source.remove(this._sleepSourceId);
             this._sleepSourceId = 0;
         }
-        this._sleepGlyph.remove_all_transitions();
-        this._sleepGlyph.visible = false;
+        if (!this._destroying) {
+            this._sleepGlyph.remove_all_transitions();
+            this._sleepGlyph.visible = false;
+        }
     }
 
     _removeMessageTimeout() {
@@ -474,6 +555,8 @@ export class PetView {
     }
 
     _startDrag() {
+        if (this._destroying || !this.actor || !this._dragOverlay)
+            return;
         this._dragging = true;
         this._dragGicon = this._visibleFrame?.gicon;
         this._setHovered(false);
@@ -489,7 +572,7 @@ export class PetView {
     _finishDrag() {
         this._dragging = false;
         this._dragGicon = null;
-        if (this.actor)
+        if (!this._destroying && this.actor)
             this.actor.opacity = 255;
         if (!this._dragOverlay || !this._dragOverlay.get_parent())
             return;
@@ -499,7 +582,10 @@ export class PetView {
     }
 
     _renderMessage() {
-        if (!this._presentationVisible || this._panel.actor.visible || !this._message) {
+        if (this._destroying)
+            return;
+        if (!this._presentationVisible || this._panel.actor.visible || !this._message ||
+            !this._bubble.actor || !this._bubble.controls) {
             this._hideBubble();
             return;
         }
@@ -508,7 +594,8 @@ export class PetView {
     }
 
     _layoutBubble() {
-        if (this._panel.actor.visible || !this._message)
+        if (this._destroying || !this._bubble.actor || !this._bubble.controls ||
+            this._panel.actor.visible || !this._message)
             return;
 
         const hasActions = this._bubble.controls.visible;
@@ -537,7 +624,8 @@ export class PetView {
     }
 
     _positionBubble(knownControlsHeight = null, knownMonitor = null) {
-        if (!this._message || this._panel.actor.visible)
+        if (this._destroying || !this.actor || !this._bubble.actor || !this._bubble.controls ||
+            !this._message || this._panel.actor.visible)
             return;
 
         const [actorX, actorY] = this.actor.get_position();
@@ -566,6 +654,8 @@ export class PetView {
     }
 
     _syncBubbleChrome(hasActions) {
+        if (this._destroying || !this._bubble.actor || !this._bubble.controls)
+            return;
         // Visibility follows the pet's monitor policy, including when a
         // bubble is placed on a neighboring monitor.
         const trackFullscreen = false;
@@ -601,16 +691,20 @@ export class PetView {
 
     _removeBubbleChrome() {
         if (this._bubbleControlsChromeAdded) {
-            Main.layoutManager.removeChrome(this._bubble.controls);
+            if (this._bubble.controls)
+                Main.layoutManager.removeChrome(this._bubble.controls);
             this._bubbleControlsChromeAdded = false;
         }
         if (this._bubbleChromeAdded) {
-            Main.layoutManager.removeChrome(this._bubble.actor);
+            if (this._bubble.actor)
+                Main.layoutManager.removeChrome(this._bubble.actor);
             this._bubbleChromeAdded = false;
         }
     }
 
     _showFrame(state, index) {
+        if (this._destroying || !this.actor)
+            return;
         const stateChanged = state !== this._renderState;
         this._renderState = state;
         // Keep the original silhouette while looking at the pointer. Otherwise

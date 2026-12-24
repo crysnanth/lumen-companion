@@ -84,4 +84,56 @@ walking.setState('walk-right');
 walking.setWalkSpeed(115);
 walking.setState('idle');
 walking.destroy();
+
+// Simulate a source already dispatched by a nested main loop, including
+// callbacks retained after cancellation and destruction during publication.
+const pending = new Map();
+const cancelled = [];
+let nextSource = 1;
+const scheduler = {
+    schedule: (_delay, callback) => {
+        const id = nextSource++;
+        pending.set(id, callback);
+        return id;
+    },
+    cancel: id => cancelled.push(id),
+};
+const published = [];
+let lifecycle;
+lifecycle = new AnimationController((state, index) => {
+    published.push([state, index]);
+    if (state === 'working' && index === 1)
+        lifecycle.destroy();
+}, ANIMATION_MANIFEST, scheduler);
+lifecycle.setState('idle');
+const oldIdle = pending.get(1);
+lifecycle.setState('working');
+const workingFrame = pending.get(2);
+assert(cancelled.includes(1), 'changing state cancels its previous source');
+oldIdle();
+assert(published.length === 2, 'a stale callback cannot publish after a state change');
+workingFrame();
+assert(published.length === 3 && published[2][1] === 1, 'a live callback publishes the next frame');
+assert(nextSource === 3, 'destroying during publication cannot schedule another source');
+lifecycle.destroy();
+lifecycle.setState('idle');
+lifecycle.setAnimationsEnabled(true);
+lifecycle.setWalkSpeed(100);
+workingFrame();
+assert(published.length === 3 && nextSource === 3,
+    'repeated destruction, setters and dispatched callbacks remain inert');
+
+const completionFrames = [];
+const completion = new AnimationController((state, index) => completionFrames.push([state, index]),
+    ANIMATION_MANIFEST, scheduler);
+completion.setAnimationsEnabled(false);
+completion.setState('completed', 'working');
+const completionSource = nextSource - 1;
+const completionCallback = pending.get(completionSource);
+completion.destroy();
+completion.destroy();
+completionCallback();
+assert(cancelled.includes(completionSource) && completionFrames.length === 1,
+    'a dispatched completion cannot resume animation after destruction');
+
 print('PASS: animation toggle, static states, completion resume and timer cleanup');

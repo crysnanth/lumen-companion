@@ -202,6 +202,8 @@ export class BehaviorController {
         this._activeAction = action;
         this._cooldowns.set(action.id, this._now() + action.cooldownMs);
         this._onAction?.(action);
+        if (this._destroyed || this._activeAction !== action)
+            return;
         this._timer = this._schedule(() => {
             this._timer = 0;
             this._finishAction();

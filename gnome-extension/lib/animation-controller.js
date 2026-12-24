@@ -2,8 +2,15 @@ import GLib from 'gi://GLib';
 import {ANIMATION_MANIFEST} from './animation-manifest.js';
 
 export class AnimationController {
-    constructor(onFrame, manifest = ANIMATION_MANIFEST) {
+    constructor(onFrame, manifest = ANIMATION_MANIFEST, {
+        schedule = (delay, callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, callback),
+        cancel = id => GLib.Source.remove(id),
+    } = {}) {
         this._onFrame = onFrame;
+        this._schedule = schedule;
+        this._cancel = cancel;
+        this._destroyed = false;
+        this._generation = 0;
         for (const animation of manifest) {
             if (typeof animation.id !== 'string' || !Array.isArray(animation.files) ||
                 animation.files.length === 0 || !Array.isArray(animation.delays) ||
@@ -22,6 +29,8 @@ export class AnimationController {
     }
 
     setWalkSpeed(speed) {
+        if (this._destroyed)
+            return;
         const value = Number.isFinite(speed) ? Math.min(220, Math.max(50, speed)) : 115;
         if (value === this._walkSpeed)
             return;
@@ -40,6 +49,8 @@ export class AnimationController {
     }
 
     setAnimationsEnabled(enabled) {
+        if (this._destroyed)
+            return;
         if (this._animationsEnabled === enabled)
             return;
 
@@ -54,6 +65,8 @@ export class AnimationController {
     }
 
     setState(state, resumeState = 'idle') {
+        if (this._destroyed)
+            return;
         if (!this._animations.has(state))
             throw new Error(`Unknown pet animation state: ${state}`);
         if (!this._animations.has(resumeState))
@@ -71,6 +84,9 @@ export class AnimationController {
     }
 
     destroy() {
+        if (this._destroyed)
+            return;
+        this._destroyed = true;
         this._removeSource();
         this._onFrame = null;
         this._state = null;
@@ -81,53 +97,38 @@ export class AnimationController {
     }
 
     _scheduleNextFrame() {
+        if (this._destroyed || this._sourceId || !this._state)
+            return;
         const animation = this._animations.get(this._state);
-        if (animation.files.length === 1 && animation.loop)
+        if (animation.loop && (animation.files.length === 1 || !this._animationsEnabled))
             return;
-        if (!this._animationsEnabled) {
-            if (!animation.loop) {
-                const duration = animation.delays.reduce((total, delay) => total + delay, 0);
-                this._sourceId = GLib.timeout_add(
-                    GLib.PRIORITY_DEFAULT,
-                    duration,
-                    () => {
-                        this._sourceId = 0;
-                        const resumeState = this._resumeState;
-                        this.setState(resumeState);
-                        return GLib.SOURCE_REMOVE;
-                    });
-            }
-            return;
-        }
-
-        if (!animation.loop && this._step === animation.files.length - 1) {
-            this._sourceId = GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT,
-                animation.delays[this._step],
-                () => {
-                    this._sourceId = 0;
-                    const resumeState = this._resumeState;
-                    this.setState(resumeState);
-                    return GLib.SOURCE_REMOVE;
-                });
-            return;
-        }
-
-        this._sourceId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT,
-            this._frameDelay(animation, this._step),
-            () => {
-                this._sourceId = 0;
+        const finish = !animation.loop &&
+            (!this._animationsEnabled || this._step === animation.files.length - 1);
+        const delay = !this._animationsEnabled
+            ? animation.delays.reduce((total, value) => total + value, 0)
+            : this._frameDelay(animation, this._step);
+        const generation = this._generation;
+        this._sourceId = this._schedule(delay, () => {
+            // A removed source may already have been dispatched by a nested
+            // main loop. It must not affect a newer source or a disposed view.
+            if (this._destroyed || generation !== this._generation)
+                return GLib.SOURCE_REMOVE;
+            this._sourceId = 0;
+            if (finish) {
+                this.setState(this._resumeState);
+            } else {
                 this._step = (this._step + 1) % animation.files.length;
                 this._publishFrame();
                 this._scheduleNextFrame();
-                return GLib.SOURCE_REMOVE;
-            });
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _removeSource() {
+        this._generation++;
         if (this._sourceId) {
-            GLib.Source.remove(this._sourceId);
+            this._cancel(this._sourceId);
             this._sourceId = 0;
         }
     }

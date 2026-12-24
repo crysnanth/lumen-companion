@@ -47,6 +47,12 @@ export class SpeechBubble {
             visible: false,
             style: 'spacing: 6px;',
         });
+        this.actor.connect('destroy', () => {
+            this.actor = null;
+        });
+        this.controls.connect('destroy', () => {
+            this.controls = null;
+        });
         this.actor.add_child(this.title);
         this.actor.add_child(this.message);
         this.actor.add_child(this.metadata);
@@ -54,6 +60,8 @@ export class SpeechBubble {
     }
 
     show({title = '', message = '', metadata = '', actions = []} = {}) {
+        if (!this.actor || !this.controls)
+            return false;
         this.title.text = safeText(title, MAX_TITLE);
         this.message.text = safeText(message, MAX_MESSAGE);
         this.metadata.text = safeText(metadata, MAX_METADATA);
@@ -82,10 +90,13 @@ export class SpeechBubble {
     }
 
     hide() {
-        this.actor.visible = false;
+        if (this.actor)
+            this.actor.visible = false;
     }
 
     setWidth(width) {
+        if (!this.actor || !this.controls)
+            return;
         this.actor.set_width(width);
         this.title.set_width(width - 20);
         this.message.set_width(width - 20);
@@ -95,14 +106,14 @@ export class SpeechBubble {
     }
 
     setPosition(x, y, controlsY = y) {
+        if (!this.actor || !this.controls)
+            return;
         this.actor.set_position(x, y);
         this.controls.set_position(x + 8, controlsY);
     }
 
     destroy() {
-        this.actor.destroy();
-        this.controls.destroy();
-        this.actor = null;
-        this.controls = null;
+        this.actor?.destroy();
+        this.controls?.destroy();
     }
 }

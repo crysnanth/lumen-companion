@@ -41,6 +41,8 @@ function clamp(value, minimum, maximum) {
 
 export default class LumenPetExtension extends Extension {
     enable() {
+        this._shuttingDown = false;
+        this._shutdownSignalId = global.connect('shutdown', () => this._shutdown());
         this._settings = this.getSettings();
         this._pet = new PetView(this, (x, y) => this._savePosition(x, y), interaction => {
             if (interaction === 'drag-begin')
@@ -59,7 +61,7 @@ export default class LumenPetExtension extends Extension {
                 this._behavior?.setHovered(interaction === 'hover');
             else if (interaction === 'click')
                 this._handlePetClick();
-        });
+        }, () => this._shutdown());
         this._pet.setSize(this._getDisplaySize());
         this._pet.setAnimationsEnabled(this._animationsEnabled());
         this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));
@@ -230,6 +232,24 @@ export default class LumenPetExtension extends Extension {
     }
 
     disable() {
+        this._shutdown();
+    }
+
+    _shutdown() {
+        if (this._shuttingDown)
+            return;
+        this._shuttingDown = true;
+        if (this._shutdownSignalId) {
+            global.disconnect(this._shutdownSignalId);
+            this._shutdownSignalId = 0;
+        }
+        // Stop producers before disposing the view. The Shell may destroy
+        // actors while its shutdown signal is running a nested main loop.
+        this._dialogueTimeout?.cancel();
+        this._controller?.destroy();
+        this._controller = null;
+        this._behavior?.destroy();
+        this._behavior = null;
         this._walker?.stop();
         if (this._eventBridge) {
             this._eventBridge.stop();
@@ -299,12 +319,8 @@ export default class LumenPetExtension extends Extension {
         this._frequencyChangedId = 0;
         this._quietModeChangedId = 0;
 
-        this._controller?.destroy();
-        this._controller = null;
         this._finishDialogue();
         this._dialogue = null;
-        this._behavior?.destroy();
-        this._behavior = null;
         this._walker?.destroy();
         this._walker = null;
         this._currentBehavior = null;
@@ -330,6 +346,8 @@ export default class LumenPetExtension extends Extension {
     }
 
     _handlePetClick() {
+        if (this._shuttingDown)
+            return;
         // Clear a previous monotonic GLib source before the wall-clock based
         // DialogueController decides whether its scene has expired.
         this._dialogueTimeout?.cancel();
@@ -376,7 +394,7 @@ export default class LumenPetExtension extends Extension {
     }
 
     _onBehaviorAction(action) {
-        if (!this._pet || !this._walker)
+        if (this._shuttingDown || !this._pet || !this._walker)
             return;
         this._currentBehavior = action;
         if (!action) {
@@ -404,7 +422,7 @@ export default class LumenPetExtension extends Extension {
     }
 
     _updateFullscreenBehavior() {
-        if (!this._behavior || !this._settings || !this._pet?.actor)
+        if (this._shuttingDown || !this._behavior || !this._settings || !this._pet?.actor)
             return;
         const [x, y] = this._pet.actor.get_position();
         const visible = shouldShowSprite({

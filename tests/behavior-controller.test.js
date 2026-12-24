@@ -113,4 +113,22 @@ hoverController.setHovered(false);
 assert(hoverActions.at(-1) === 'sleep', 'hover cannot cancel a deliberate action');
 hoverController.destroy();
 assert(hoverClock.timers.size === 0, 'hover lifecycle leaves no timers on destruction');
+
+const shutdownClock = new FakeClock();
+let shutdownBehavior;
+shutdownBehavior = new BehaviorController(action => {
+    if (action)
+        shutdownBehavior.destroy();
+}, {
+    schedule: shutdownClock.schedule,
+    cancel: shutdownClock.cancel,
+    now: () => shutdownClock.now,
+    minIdleMs: 100,
+    maxIdleMs: 100,
+});
+shutdownBehavior.start();
+shutdownClock.advance(100);
+shutdownBehavior.destroy();
+assert(shutdownClock.timers.size === 0,
+    'destroying during an action callback cannot leave an action timer');
 print('PASS: autonomous action scheduling, priority interruption, cooldown, pause and cleanup');
