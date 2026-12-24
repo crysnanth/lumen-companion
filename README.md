@@ -30,6 +30,17 @@ gnome-extensions prefs lumen-pet@meu-pet.local
 
 As opções incluem tamanho, animações, sons (ligados por padrão), ocultação em tela cheia (ligada por padrão) e a página **Comportamento**. Ações espontâneas começam habilitadas com pausas longas. A caminhada automática começa desabilitada e, quando ativada, fica restrita ao monitor atual até que a exploração de todos os monitores seja habilitada. É possível pausar movimentos a qualquer momento. O Lúmen respeita a preferência de animação do GNOME. Conversas locais são opcionais e não usam rede ou IA.
 
+## Configurar movimento e conversas
+
+Abra as preferências e selecione **Comportamento**.
+
+- Ligue **Caminhar automaticamente** para permitir caminhadas. Escolha a velocidade e ligue **Explorar todos os monitores** para permitir a travessia entre telas adjacentes. Desligue qualquer uma dessas opções para voltar ao comportamento correspondente.
+- Use **Pausar movimento** para interromper as ações locais enquanto mantém os avisos dos agentes. **Modo discreto** e **Reduzir movimentos** também restringem a caminhada. A preferência de animações do GNOME é respeitada em tempo real.
+- Ligue **Conversas locais** para escolher falas roteirizadas ao clicar no mascote. Para receber convites durante a inatividade, ligue também **Conversas ocasionais em repouso** e ajuste a espera. Desligue as opções para interromper as conversas e os convites.
+- **Interações com o mouse** controla hover, clique e arraste. **Ações rápidas** controla o menu aberto pelo botão direito ou pela tecla Menu quando o mascote está focado com Ctrl+Alt+Tab.
+
+As conversas são locais e não enviam respostas aos agentes. Pedidos de atenção continuam disponíveis durante a pausa de movimento. O [guia de desenvolvimento](docs/development.md#smoke-test-do-companion-autônomo) inclui um roteiro para verificar essas opções.
+
 ## Testar eventos
 
 Com a extensão habilitada:

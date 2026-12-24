@@ -19,7 +19,7 @@ Execute toda a suíte e valide o schema em um comando:
 ./tests/run-all.sh
 ```
 
-O script usa apenas GJS e GLib, executa cada arquivo de teste isoladamente e termina com erro se qualquer teste ou a validação do schema falhar. Para executar uma área específica, invoque o arquivo correspondente diretamente:
+O script usa GJS, GLib e Python 3, executa cada arquivo de teste GJS isoladamente, valida o schema e executa os testes Python do coletor de processos. Termina com erro se alguma etapa falhar. Para executar uma área específica, invoque o arquivo correspondente diretamente:
 
 ```sh
 gjs -m tests/animation-controller.test.js
@@ -63,15 +63,22 @@ Um envio via `integrations/simulator/send-event.js` verifica o transporte da ext
 
 ## Medir CPU e memória
 
-A extensão compartilha o processo `gnome-shell`; `RSS`/`PSS` e CPU do processo incluem o Shell e outras extensões. Use o mesmo processo para comparar antes e depois de habilitar o Lúmen, com a sessão estabilizada e períodos iguais em repouso e animação. Estes comandos registram amostras do processo atual, não isolam o custo da extensão:
+A extensão compartilha o processo `gnome-shell`. RSS, PSS e CPU incluem o Shell e outras extensões. Use o mesmo processo para comparar antes e depois de habilitar o Lúmen, com a sessão estabilizada e períodos iguais em repouso, caminhada, balão aberto e tarefas simultâneas. Identifique o PID correto, especialmente quando houver um Shell aninhado:
 
 ```sh
 pgrep -a -x gnome-shell
-pidstat -h -u -p <PID> 1 40
-awk '/^(Rss|Pss):/ { print }' /proc/<PID>/smaps_rollup
+SHELL_PID=12345  # substitua pelo PID do Shell de teste
+python3 scripts/measure-shell-process.py --pid "$SHELL_PID" \
+  --seconds 30 --interval 2 --label 'revisão, extensão desligada' > /tmp/lumen-off.json
+python3 scripts/measure-shell-process.py --pid "$SHELL_PID" \
+  --seconds 30 --interval 2 --label 'revisão, repouso' > /tmp/lumen-idle.json
 ```
 
-Repita a coleta em cada estado, anotando versão do GNOME, sessão, estado do Lúmen, duração e condições de fundo. Se for usado um GNOME Shell aninhado, registre os serviços auxiliares e o perfil temporário. Consulte o [relatório de desempenho da Fase 9](reports/2026-10-23-fase-9-desempenho.md) para a linha de base disponível e suas limitações; não compare o RSS total do Shell com um limite de memória atribuído ao pet.
+O coletor lê `/proc` e registra amostras em JSON. A CPU é a porcentagem de um núcleo durante o intervalo medido. A RSS é a mediana das amostras em KiB, e a PSS é lida no início e no fim quando o sistema permite acesso a `smaps_rollup`. A PSS fica `null` quando indisponível. A leitura da PSS também tem custo, por isso é feita nas extremidades. O coletor verifica a identidade do PID durante a coleta. Não altera configurações nem mantém um processo em segundo plano.
+
+Repita a coleta em cada estado, anotando revisão, versão do GNOME, tipo de sessão, topologia, duração, aplicativos e condições de fundo. Quando possível, intercale o estado desabilitado entre os cenários e repita as medições. Se for usado um Shell aninhado, registre o perfil temporário e serviços auxiliares. Consulte o [relatório da issue #26](reports/2026-12-24-issue-26-quality.md) e o [relatório da Fase 9](reports/2026-10-23-fase-9-desempenho.md) para resultados e limites. Diferenças do processo inteiro não estabelecem o consumo exclusivo da extensão.
+
+Para a verificação visual, use o roteiro do [smoke test do companion](#smoke-test-do-companion-autônomo). Inclua um monitor, dois monitores em disposições diferentes, escala alterada, remoção/reconexão, tela cheia em apenas uma tela, arraste durante a caminhada, navegação por teclado e desativação durante uma ação. Registre o que foi observado e o que o ambiente não permite testar.
 
 Empacote para um diretório temporário:
 
