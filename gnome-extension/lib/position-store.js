@@ -51,7 +51,8 @@ function matchMonitors(previous, current) {
 
 // Preserve the live position on a surviving monitor, even during a walk.
 // Coordinates and work areas from Shell are already in logical pixels.
-export function reconcileMonitorPosition(position, size, previous, monitors, getWorkAreaForMonitor = null) {
+export function reconcileMonitorPosition(position, size, previous, monitors, getWorkAreaForMonitor = null,
+    previousSize = size) {
     if (!monitors.length)
         return null;
     const areas = monitors.map(monitor => getWorkArea(monitor,
@@ -61,7 +62,7 @@ export function reconcileMonitorPosition(position, size, previous, monitors, get
     if (!fitting.length)
         return null;
 
-    const old = previous.length ? findMonitorForPet(position, size, previous) : null;
+    const old = previous.length ? findMonitorForPet(position, previousSize, previous) : null;
     const matched = old ? matchMonitors(previous, monitors).get(old) : null;
     const candidate = matched
         ? {x: position.x + matched.x - old.x, y: position.y + matched.y - old.y}
@@ -86,6 +87,10 @@ export class MonitorLayoutState {
         return this._movementPending;
     }
 
+    get hasReturnPosition() {
+        return Boolean(this._returnPosition);
+    }
+
     get hasMonitors() {
         return this._monitors.length > 0;
     }
@@ -108,13 +113,13 @@ export class MonitorLayoutState {
         let result = reconcileMonitorPosition(position, size, this._monitors, monitors, getWorkAreaForMonitor);
         if (this._returnPosition) {
             const preferred = reconcileMonitorPosition(this._returnPosition.position, size,
-                this._returnPosition.monitors, monitors, getWorkAreaForMonitor);
+                this._returnPosition.monitors, monitors, getWorkAreaForMonitor, this._returnPosition.size);
             if (preferred?.matched) {
                 result = preferred;
                 this._returnPosition = null;
             }
         } else if (this._monitors.length && result && !result.matched && !this._movementPending) {
-            this._returnPosition = {position: {...position}, monitors: this._monitors};
+            this._returnPosition = {position: {...position}, size: {...size}, monitors: this._monitors};
         }
 
         if (result)

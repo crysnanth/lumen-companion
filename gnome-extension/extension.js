@@ -197,8 +197,13 @@ export default class LumenPetExtension extends Extension {
                 this._updateFullscreenBehavior();
                 return;
             }
-            const [x, y] = this._pet.actor.get_position();
-            this._savePosition(x, y);
+            // Resizing a forced fallback is not a user move. Keep the saved
+            // preference for the disconnected monitor until the pet moves.
+            if (!this._monitorLayout.hasReturnPosition) {
+                const [x, y] = this._pet.actor.get_position();
+                this._savePosition(x, y);
+            }
+            this._updateFullscreenBehavior();
         });
         this._animationsChangedId = this._settings.connect('changed::animations-enabled', () => {
             this._finishDialogue();

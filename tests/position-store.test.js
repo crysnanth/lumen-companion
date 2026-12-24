@@ -8,6 +8,7 @@ import {
     restoreStoredPosition,
     snapshotMonitors,
 } from '../gnome-extension/lib/position-store.js';
+import {getSpriteBounds} from '../gnome-extension/lib/sprite-geometry.js';
 
 function assert(condition, message) {
     if (!condition)
@@ -151,5 +152,27 @@ assert(repairedRestored.x === 840 && repairedRestored.y === 200,
     'a restart after interruption restores the reconciled position');
 const afterSavedReconnect = removedDuringWalk.reconcile(repaired, sprite, [logicalLeft, logicalRight]);
 assert(afterSavedReconnect.x === 840, 'a saved movement cannot later restore the displaced position');
+
+for (const [oldDisplay, newDisplay, original] of [
+    [96, 160, {x: 1200, y: 200}],
+    [160, 96, {x: 950, y: 200}],
+]) {
+    const before = getSpriteBounds(oldDisplay);
+    const after = getSpriteBounds(newDisplay);
+    const layout = new MonitorLayoutState([logicalLeft, logicalRight]);
+    const displaced = layout.reconcile(original, before, [logicalLeft]);
+    // Resizing keeps the Shell actor origin. Convert its stable sprite origin
+    // to the new size before reconciling the fallback.
+    const resized = {x: displaced.x + after.x - before.x, y: displaced.y + after.y - before.y};
+    const resizedFallback = layout.reconcile(resized, after, [logicalLeft]);
+    assert(layout.hasReturnPosition && !layout.hasPendingMovement,
+        'a resize of the forced fallback preserves the original preference without marking movement');
+    // The size handler only saves if there is no pending monitor return.
+    if (!layout.hasReturnPosition)
+        layout.markSaved();
+    const reconnected = layout.reconcile(resizedFallback, after, [logicalLeft, logicalRight]);
+    assert(reconnected.x === original.x && reconnected.y === original.y && !layout.hasReturnPosition,
+        'reconnection after resize restores the original monitor and position');
+}
 
 print('PASS: position persistence preserves cross-monitor coordinates and detects invalid centers');
