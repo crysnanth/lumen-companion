@@ -21,6 +21,7 @@ test_files=(
     tests/autonomous-walker.test.js
     tests/behavior-animation.test.js
     tests/behavior-controller.test.js
+    tests/behavior-preferences.test.js
     tests/bubble-focus.test.js
     tests/bubble-message.test.js
     tests/bubble-position.test.js
@@ -42,6 +43,7 @@ test_files=(
     tests/pet-controller.test.js
     tests/pet-panel-formatter.test.js
     tests/position-store.test.js
+    tests/shell-drag-gesture.test.js
     tests/sound-controller.test.js
     tests/sprite-catalog.test.js
     tests/sprite-geometry.test.js

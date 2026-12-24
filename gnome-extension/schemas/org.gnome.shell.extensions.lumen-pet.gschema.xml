@@ -28,7 +28,7 @@
       <description>Permite caminhadas curtas quando não há tarefas de agentes ativas.</description>
     </key>
     <key name="roam-all-monitors" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Explorar todos os monitores</summary>
       <description>Se desativado, o Lúmen caminha somente no monitor atual.</description>
     </key>
@@ -39,10 +39,15 @@
       <description>Velocidade aproximada em pixels por segundo.</description>
     </key>
     <key name="behavior-frequency" type="i">
-      <default>1</default>
+      <default>0</default>
       <range min="0" max="2"/>
       <summary>Frequência de ações espontâneas</summary>
       <description>0 é baixa, 1 é padrão e 2 é alta.</description>
+    </key>
+    <key name="movement-paused" type="b">
+      <default>false</default>
+      <summary>Pausar movimento</summary>
+      <description>Suspende movimentos e ações locais até retomar. Alertas de agentes continuam visíveis.</description>
     </key>
     <key name="quiet-mode" type="b">
       <default>false</default>
@@ -81,7 +86,7 @@
       <description>Evita caminhadas e limita as ações espontâneas a poses estáticas.</description>
     </key>
     <key name="hide-in-fullscreen" type="b">
-      <default>false</default>
+      <default>true</default>
       <summary>Ocultar o Lúmen em tela cheia</summary>
       <description>Se ativado, oculta o personagem em telas com um aplicativo em tela cheia.</description>
     </key>

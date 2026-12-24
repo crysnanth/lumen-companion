@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {bindChoiceRow} from './lib/preference-bindings.js';
 import {
     defaultIntegrationConfig,
     getHookConfigStructureError,
@@ -133,6 +134,16 @@ export default class LumenPetPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
         window._settings = settings;
+        window._choiceBindings = [];
+        window.connect('close-request', () => {
+            for (const disconnect of window._choiceBindings)
+                disconnect();
+            window._choiceBindings = [];
+            return false;
+        });
+        const bindChoice = (key, row, values, type = 'int') => {
+            window._choiceBindings.push(bindChoiceRow(settings, key, row, values, type));
+        };
 
         const appearancePage = new Adw.PreferencesPage({
             title: 'Aparência',
@@ -151,13 +162,7 @@ export default class LumenPetPreferences extends ExtensionPreferences {
             subtitle: 'O personagem será redimensionado imediatamente.',
             model: Gtk.StringList.new(SIZE_LABELS),
         });
-        const currentIndex = SIZE_PRESETS.indexOf(settings.get_string('pet-size'));
-        sizeRow.selected = currentIndex >= 0 ? currentIndex : 1;
-        sizeRow.connect('notify::selected', () => {
-            const selected = sizeRow.selected;
-            if (selected < SIZE_PRESETS.length)
-                settings.set_string('pet-size', SIZE_PRESETS[selected]);
-        });
+        bindChoice('pet-size', sizeRow, SIZE_PRESETS, 'string');
         group.add(sizeRow);
 
         const animationsRow = new Adw.SwitchRow({
@@ -181,12 +186,12 @@ export default class LumenPetPreferences extends ExtensionPreferences {
         settings.bind('sounds-enabled', soundsRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         group.add(soundsRow);
 
-        this._addBehaviorPage(window, settings);
+        this._addBehaviorPage(window, settings, bindChoice);
 
         this._addIntegrationsPage(window, settings);
     }
 
-    _addBehaviorPage(window, settings) {
+    _addBehaviorPage(window, settings, bindChoice) {
         const page = new Adw.PreferencesPage({
             title: 'Comportamento',
             icon_name: 'face-smile-symbolic',
@@ -213,6 +218,13 @@ export default class LumenPetPreferences extends ExtensionPreferences {
         settings.bind('roaming-enabled', roamingRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         movement.add(roamingRow);
 
+        const pauseRow = new Adw.SwitchRow({
+            title: 'Pausar movimento',
+            subtitle: 'Suspende ações e animações locais até retomar. Alertas de agentes continuam visíveis.',
+        });
+        settings.bind('movement-paused', pauseRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        movement.add(pauseRow);
+
         const allMonitorsRow = new Adw.SwitchRow({
             title: 'Explorar todos os monitores',
             subtitle: 'Permite cruzar para monitores adjacentes; desative para permanecer no atual.',
@@ -225,29 +237,19 @@ export default class LumenPetPreferences extends ExtensionPreferences {
             model: Gtk.StringList.new(['Lenta', 'Normal', 'Rápida']),
         });
         const speedValues = [70, 115, 175];
-        const currentSpeed = settings.get_int('walk-speed');
-        speedRow.selected = speedValues.reduce((best, value, index) =>
-            Math.abs(value - currentSpeed) < Math.abs(speedValues[best] - currentSpeed) ? index : best, 0);
-        speedRow.connect('notify::selected', () => {
-            if (speedRow.selected < speedValues.length)
-                settings.set_int('walk-speed', speedValues[speedRow.selected]);
-        });
+        bindChoice('walk-speed', speedRow, speedValues);
         movement.add(speedRow);
 
         const frequencyRow = new Adw.ComboRow({
             title: 'Frequência de ações espontâneas',
             model: Gtk.StringList.new(['Baixa', 'Padrão', 'Alta']),
         });
-        frequencyRow.selected = Math.min(2, Math.max(0, settings.get_int('behavior-frequency')));
-        frequencyRow.connect('notify::selected', () => {
-            if (frequencyRow.selected <= 2)
-                settings.set_int('behavior-frequency', frequencyRow.selected);
-        });
+        bindChoice('behavior-frequency', frequencyRow, [0, 1, 2]);
         movement.add(frequencyRow);
 
         const quietRow = new Adw.SwitchRow({
             title: 'Modo discreto',
-            subtitle: 'Reduz as ações espontâneas e pausa caminhadas.',
+            subtitle: 'Desliga animações e caminhadas e espaça as ações espontâneas.',
         });
         settings.bind('quiet-mode', quietRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         movement.add(quietRow);
@@ -260,7 +262,7 @@ export default class LumenPetPreferences extends ExtensionPreferences {
 
         const mouseRow = new Adw.SwitchRow({
             title: 'Interações com o mouse',
-            subtitle: 'Reações ao hover, clique e arraste; a área fora do mascote continua click-through.',
+            subtitle: 'Permite passar o mouse, clicar e arrastar. A área fora do mascote continua livre.',
         });
         settings.bind('mouse-interactions-enabled', mouseRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         interaction.add(mouseRow);
@@ -291,17 +293,13 @@ export default class LumenPetPreferences extends ExtensionPreferences {
             title: 'Espera para conversas em repouso',
             model: Gtk.StringList.new(['20 minutos', '10 minutos', '5 minutos']),
         });
-        idleFrequencyRow.selected = Math.min(2, Math.max(0, settings.get_int('idle-dialogue-frequency')));
-        idleFrequencyRow.connect('notify::selected', () => {
-            if (idleFrequencyRow.selected <= 2)
-                settings.set_int('idle-dialogue-frequency', idleFrequencyRow.selected);
-        });
+        bindChoice('idle-dialogue-frequency', idleFrequencyRow, [0, 1, 2]);
         settings.bind('idle-dialogues-enabled', idleFrequencyRow, 'sensitive', Gio.SettingsBindFlags.GET);
         interaction.add(idleFrequencyRow);
 
         const reducedMotionRow = new Adw.SwitchRow({
             title: 'Reduzir movimentos',
-            subtitle: 'Impede caminhadas e mantém as poses autônomas em um quadro estático.',
+            subtitle: 'Impede caminhadas e usa quadros estáticos. A preferência de animação do GNOME também é respeitada.',
         });
         settings.bind('reduced-motion', reducedMotionRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         interaction.add(reducedMotionRow);

@@ -10,8 +10,8 @@ export class InteractionPolicy {
         this.lastPointerClick = null;
     }
 
-    canClick(count = 1) {
-        return this.enabled && this.visible && !this.dragging &&
+    canClick(count = 1, {keyboard = false} = {}) {
+        return (this.enabled || keyboard) && this.visible && !this.dragging &&
             !this.dragClickGuard && !this.menuOpen && count === 1;
     }
 
@@ -27,8 +27,8 @@ export class InteractionPolicy {
         return elapsed > interval || Math.hypot(x - last.x, y - last.y) > distance;
     }
 
-    canOpenMenu() {
-        return this.enabled && this.visible && !this.dragging && !this.menuOpen;
+    canOpenMenu({keyboard = false} = {}) {
+        return (this.enabled || keyboard) && this.visible && !this.dragging && !this.menuOpen;
     }
 
     beginDrag() {

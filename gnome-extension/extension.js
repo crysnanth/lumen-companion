@@ -1,6 +1,7 @@
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
 import {EventBridge} from './lib/event-bridge.js';
 import {PetController} from './lib/pet-controller.js';
 import {PetView} from './lib/pet-view.js';
@@ -10,6 +11,7 @@ import {DialogueController} from './lib/dialogue-controller.js';
 import {DialogueTimeout} from './lib/dialogue-timeout.js';
 import {IdleDialogueMonitor} from './lib/idle-dialogue-monitor.js';
 import {SoundController} from './lib/sound-controller.js';
+import {getMotionPolicy} from './lib/motion-policy.js';
 import {IntegrationConfigWatcher} from './lib/integration-config.js';
 import {
     getActorPosition,
@@ -41,6 +43,13 @@ function clamp(value, minimum, maximum) {
     return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
 }
 
+// GSettings only emits changed for a key read while the handler is connected.
+function connectSetting(settings, key, callback) {
+    const id = settings.connect(`changed::${key}`, callback);
+    settings.get_value(key);
+    return id;
+}
+
 export default class LumenPetExtension extends Extension {
     enable() {
         this._shuttingDown = false;
@@ -48,6 +57,7 @@ export default class LumenPetExtension extends Extension {
         this._hasUsableMonitor = true;
         this._shutdownSignalId = global.connect('shutdown', () => this._shutdown());
         this._settings = this.getSettings();
+        this._shellSettings = St.Settings.get();
         this._pet = new PetView(this, (x, y) => this._savePosition(x, y), (interaction, detail) => {
             if (interaction === 'drag-begin')
                 this._behavior?.pause('drag');
@@ -64,7 +74,7 @@ export default class LumenPetExtension extends Extension {
             else if (interaction === 'hover' || interaction === 'hover-end' || interaction === 'hover-direction')
                 this._behavior?.setHovered(interaction !== 'hover-end', detail);
             else if (interaction === 'quick-menu-request')
-                return {walkingAllowed: this._walkingAllowed()};
+                return {walkingAllowed: this._walkingAllowed(), actionsAllowed: !this._motionPolicy().paused};
             else if (interaction === 'quick-menu-open')
                 this._behavior?.pause('quick-menu');
             else if (interaction === 'quick-menu-close') {
@@ -123,8 +133,7 @@ export default class LumenPetExtension extends Extension {
         this._behavior = new BehaviorController(action => this._onBehaviorAction(action));
         this._behavior.setEnabled(this._settings.get_boolean('autonomous-behaviors-enabled'));
         this._behavior.setFrequency(this._settings.get_int('behavior-frequency'));
-        this._behavior.setQuietMode(this._settings.get_boolean('quiet-mode'));
-        this._behavior.setActionEnabled('walk', this._walkingAllowed());
+        this._syncMotionPreferences();
         const soundDirectory = this.dir
             .get_child('assets')
             .get_child('sounds');
@@ -218,7 +227,7 @@ export default class LumenPetExtension extends Extension {
             () => this._pet?.refreshBubbleLayout());
         this._fullscreenSignalId = global.display.connect('in-fullscreen-changed',
             () => this._updateFullscreenBehavior());
-        this._petSizeChangedId = this._settings.connect('changed::pet-size', () => {
+        this._petSizeChangedId = connectSetting(this._settings, 'pet-size', () => {
             this._pet.setSize(this._getDisplaySize());
             this._reconcileMonitorLayout();
             if (!this._hasUsableMonitor) {
@@ -233,55 +242,46 @@ export default class LumenPetExtension extends Extension {
             }
             this._updateFullscreenBehavior();
         });
-        this._animationsChangedId = this._settings.connect('changed::animations-enabled', () => {
-            this._pet.setAnimationsEnabled(this._animationsEnabled());
-        });
-        this._fullscreenChangedId = this._settings.connect('changed::hide-in-fullscreen', () => {
+        this._motionSettingsIds = ['animations-enabled', 'roaming-enabled', 'reduced-motion',
+            'quiet-mode', 'movement-paused'].map(key => connectSetting(this._settings, key,
+            () => this._syncMotionPreferences()));
+        this._shellAnimationsChangedId = this._shellSettings.connect('notify::enable-animations',
+            () => this._syncMotionPreferences());
+        this._syncMotionPreferences();
+        this._fullscreenChangedId = connectSetting(this._settings, 'hide-in-fullscreen', () => {
             this._updateFullscreenBehavior();
         });
-        this._soundsChangedId = this._settings.connect('changed::sounds-enabled', () => {
+        this._soundsChangedId = connectSetting(this._settings, 'sounds-enabled', () => {
             this._sounds.setEnabled(this._settings.get_boolean('sounds-enabled'));
         });
-        this._behaviorChangedId = this._settings.connect('changed::autonomous-behaviors-enabled', () => {
+        this._behaviorChangedId = connectSetting(this._settings, 'autonomous-behaviors-enabled', () => {
             this._behavior.setEnabled(this._settings.get_boolean('autonomous-behaviors-enabled'));
         });
-        this._roamingChangedId = this._settings.connect('changed::roaming-enabled', () => {
-            this._behavior.setActionEnabled('walk', this._walkingAllowed());
+        this._roamingMonitorsChangedId = connectSetting(this._settings, 'roam-all-monitors', () => {
+            if (this._currentBehavior?.id === 'walk')
+                this._behavior.cancelCurrent();
         });
-        this._roamingMonitorsChangedId = this._settings.connect('changed::roam-all-monitors', () => {
-            this._behavior.cancelCurrent();
-        });
-        this._reducedMotionChangedId = this._settings.connect('changed::reduced-motion', () => {
-            this._pet.setAnimationsEnabled(this._animationsEnabled());
-            this._behavior.setActionEnabled('walk', this._walkingAllowed());
-        });
-        this._mouseInteractionsChangedId = this._settings.connect('changed::mouse-interactions-enabled', () => {
+        this._mouseInteractionsChangedId = connectSetting(this._settings, 'mouse-interactions-enabled', () => {
             this._pet.setMouseInteractionsEnabled(this._settings.get_boolean('mouse-interactions-enabled'));
             this._updateFullscreenBehavior();
         });
-        this._quickActionsChangedId = this._settings.connect('changed::quick-actions-enabled', () => {
+        this._quickActionsChangedId = connectSetting(this._settings, 'quick-actions-enabled', () => {
             this._pet.setQuickActionsEnabled(this._settings.get_boolean('quick-actions-enabled'));
         });
-        this._walkSpeedChangedId = this._settings.connect('changed::walk-speed', () => {
-            if (this._behavior)
+        this._walkSpeedChangedId = connectSetting(this._settings, 'walk-speed', () => {
+            if (this._currentBehavior?.id === 'walk')
                 this._behavior.cancelCurrent();
         });
-        this._frequencyChangedId = this._settings.connect('changed::behavior-frequency', () => {
+        this._frequencyChangedId = connectSetting(this._settings, 'behavior-frequency', () => {
             this._behavior.setFrequency(this._settings.get_int('behavior-frequency'));
         });
-        this._quietModeChangedId = this._settings.connect('changed::quiet-mode', () => {
-            this._behavior.setQuietMode(this._settings.get_boolean('quiet-mode'));
-            this._behavior.setActionEnabled('walk', this._walkingAllowed());
-            this._pet.setAnimationsEnabled(this._animationsEnabled());
-            this._syncIdleDialogues();
-        });
-        this._dialoguePreferenceChangedId = this._settings.connect('changed::spontaneous-dialogue-enabled', () => {
+        this._dialoguePreferenceChangedId = connectSetting(this._settings, 'spontaneous-dialogue-enabled', () => {
             this._finishDialogue();
             this._syncIdleDialogues();
         });
         this._idleDialogueSettingsIds = [
-            this._settings.connect('changed::idle-dialogues-enabled', () => this._syncIdleDialogues()),
-            this._settings.connect('changed::idle-dialogue-frequency', () => this._syncIdleDialogues()),
+            connectSetting(this._settings, 'idle-dialogues-enabled', () => this._syncIdleDialogues()),
+            connectSetting(this._settings, 'idle-dialogue-frequency', () => this._syncIdleDialogues()),
         ];
     }
 
@@ -342,10 +342,14 @@ export default class LumenPetExtension extends Extension {
             this._petSizeChangedId = 0;
         }
 
-        if (this._animationsChangedId) {
-            this._settings.disconnect(this._animationsChangedId);
-            this._animationsChangedId = 0;
+        for (const id of this._motionSettingsIds ?? [])
+            this._settings.disconnect(id);
+        this._motionSettingsIds = [];
+        if (this._shellAnimationsChangedId) {
+            this._shellSettings.disconnect(this._shellAnimationsChangedId);
+            this._shellAnimationsChangedId = 0;
         }
+        this._shellSettings = null;
 
         if (this._fullscreenChangedId) {
             this._settings.disconnect(this._fullscreenChangedId);
@@ -357,16 +361,14 @@ export default class LumenPetExtension extends Extension {
             this._soundsChangedId = 0;
         }
 
-        for (const id of [this._behaviorChangedId, this._roamingChangedId, this._roamingMonitorsChangedId,
-            this._reducedMotionChangedId, this._mouseInteractionsChangedId, this._quickActionsChangedId,
+        for (const id of [this._behaviorChangedId, this._roamingMonitorsChangedId,
+            this._mouseInteractionsChangedId, this._quickActionsChangedId,
             this._walkSpeedChangedId]) {
             if (id)
                 this._settings.disconnect(id);
         }
         this._behaviorChangedId = 0;
-        this._roamingChangedId = 0;
         this._roamingMonitorsChangedId = 0;
-        this._reducedMotionChangedId = 0;
         this._mouseInteractionsChangedId = 0;
         this._quickActionsChangedId = 0;
         this._walkSpeedChangedId = 0;
@@ -377,12 +379,9 @@ export default class LumenPetExtension extends Extension {
         for (const id of this._idleDialogueSettingsIds ?? [])
             this._settings.disconnect(id);
         this._idleDialogueSettingsIds = [];
-        for (const id of [this._frequencyChangedId, this._quietModeChangedId]) {
-            if (id)
-                this._settings.disconnect(id);
-        }
+        if (this._frequencyChangedId)
+            this._settings.disconnect(this._frequencyChangedId);
         this._frequencyChangedId = 0;
-        this._quietModeChangedId = 0;
 
         this._finishDialogue();
         this._dialogue = null;
@@ -399,15 +398,36 @@ export default class LumenPetExtension extends Extension {
     }
 
     _animationsEnabled() {
-        return this._settings.get_boolean('animations-enabled') &&
-            !this._settings.get_boolean('reduced-motion') &&
-            !this._settings.get_boolean('quiet-mode');
+        return this._motionPolicy().animated;
     }
 
     _walkingAllowed() {
-        return this._settings.get_boolean('roaming-enabled') &&
-            !this._settings.get_boolean('reduced-motion') &&
-            !this._settings.get_boolean('quiet-mode');
+        return this._motionPolicy().walking;
+    }
+
+    _motionPolicy() {
+        return getMotionPolicy({
+            animations: this._settings.get_boolean('animations-enabled'),
+            systemAnimations: this._shellSettings?.enable_animations ?? true,
+            reduced: this._settings.get_boolean('reduced-motion'),
+            quiet: this._settings.get_boolean('quiet-mode'),
+            paused: this._settings.get_boolean('movement-paused'),
+            roaming: this._settings.get_boolean('roaming-enabled'),
+        });
+    }
+
+    _syncMotionPreferences() {
+        if (this._shuttingDown || !this._settings || !this._behavior || !this._pet)
+            return;
+        const policy = this._motionPolicy();
+        this._behavior.setQuietMode(this._settings.get_boolean('quiet-mode'));
+        this._behavior.setActionEnabled('walk', policy.walking);
+        if (policy.paused)
+            this._behavior.pause('movement');
+        else
+            this._behavior.resume('movement');
+        this._pet.setAnimationsEnabled(policy.animated);
+        this._syncIdleDialogues();
     }
 
     _handlePetClick() {
@@ -501,6 +521,10 @@ export default class LumenPetExtension extends Extension {
             if (selected.behavior)
                 this._behavior.cancelCurrent();
             this._finishDialogue();
+            if (selected.behavior && this._motionPolicy().paused) {
+                this._pet.showMessage('Lúmen', 'O movimento está pausado nas preferências.');
+                return;
+            }
             if (selected.behavior === 'walk' && !this._walkingAllowed()) {
                 this._pet.showMessage('Lúmen', 'A caminhada está desativada.');
                 return;
