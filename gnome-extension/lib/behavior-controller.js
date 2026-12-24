@@ -266,6 +266,12 @@ export class BehaviorController {
     }
 
     _scheduleNext() {
+        // Hover is a pointer state, and an enter event need not be emitted
+        // again after an agent alert or a pause releases the presentation.
+        if (this._hovered && this._canAct(true)) {
+            this.setHovered(true);
+            return;
+        }
         if (!this._canAct() || this._timer)
             return;
         const now = this._now();
@@ -327,10 +333,6 @@ export class BehaviorController {
             return;
         this._scheduleTimer(durationMs, () => {
             this._finishAction();
-            // The pointer may have entered during a deliberate action. No
-            // second enter event is guaranteed when that action finishes.
-            if (this._hovered && this._canAct(true))
-                this.setHovered(true);
             this._scheduleNext();
         });
     }

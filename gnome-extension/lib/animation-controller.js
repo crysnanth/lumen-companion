@@ -6,11 +6,13 @@ export class AnimationController {
         schedule = (delay, callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, callback),
         cancel = id => GLib.Source.remove(id),
         now = () => GLib.get_monotonic_time() / 1000,
+        onComplete = null,
     } = {}) {
         this._onFrame = onFrame;
         this._schedule = schedule;
         this._cancel = cancel;
         this._now = now;
+        this._onComplete = onComplete;
         this._destroyed = false;
         this._generation = 0;
         const ids = new Set();
@@ -111,6 +113,7 @@ export class AnimationController {
         this._destroyed = true;
         this._removeSource();
         this._onFrame = null;
+        this._onComplete = null;
         this._state = null;
         this._timedAction = null;
     }
@@ -176,7 +179,11 @@ export class AnimationController {
             this._sourceId = 0;
             this._generation++;
             if (finish) {
-                this.setState(this._resumeState);
+                const finished = this._state;
+                const resume = this._resumeState;
+                this.setState(resume);
+                if (!this._destroyed && this._state === resume && finished !== resume)
+                    this._onComplete?.(finished);
             } else {
                 this._step = (this._step + 1) % animation.files.length;
                 this._publishFrame();

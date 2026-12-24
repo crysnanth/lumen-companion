@@ -23,6 +23,7 @@ export class PetController {
         this._cancel = cancel;
         this._started = false;
         this._destroyed = false;
+        this._completionResumeState = null;
     }
 
     start() {
@@ -53,6 +54,7 @@ export class PetController {
         }
         this._expiryDeadline = null;
         this._started = false;
+        this._completionResumeState = null;
         this._view = null;
         this._behavior = null;
     }
@@ -77,6 +79,14 @@ export class PetController {
 
     getSnapshot() {
         return this._stateMachine.getSnapshot();
+    }
+
+    handleAnimationCompleted(state) {
+        if (this._destroyed || state !== 'completed' || this._completionResumeState === null)
+            return;
+        const resumeState = this._completionResumeState;
+        this._completionResumeState = null;
+        this._behavior?.setAgentState(resumeState);
     }
 
     _scheduleExpiryCheck() {
@@ -106,12 +116,11 @@ export class PetController {
     _applyResult(result) {
         if (this._destroyed)
             return;
-        // Cancel autonomy before rendering a new agent state. A completion
-        // animation is transient, so arbitration then follows its resume state.
+        // The completion animation owns presentation until it finishes. A
+        // newer agent event replaces it and invalidates its pending resume.
+        this._completionResumeState = result.state === 'completed' ? result.resumeState ?? 'idle' : null;
         this._behavior?.setAgentState(result.state);
         this._render(result);
-        if (result.state === 'completed')
-            this._behavior?.setAgentState(result.resumeState);
     }
 
     _render(result) {
@@ -123,7 +132,9 @@ export class PetController {
         // A terminal event for an unrelated task can leave the agent idle.
         // Preserve the current autonomous presentation in that case. The
         // arbiter has already canceled it for every non-idle agent state.
-        if (result.state !== 'idle' || !this._behavior?.hasActiveAction)
+        if (result.state === 'idle' && this._behavior?.hasActiveAction)
+            view.setBaseState?.(result.state, result.resumeState);
+        else
             view.setState(result.state, result.resumeState);
         if (NOTIFICATION_STATES.has(result.state)) {
             const source = result.source ?? snapshot.source;

@@ -22,11 +22,12 @@ const BASE_DISPLAY_SIZE = 128;
 const MESSAGE_TIMEOUT_MS = 5000;
 
 export class PetView {
-    constructor(extension, onPositionChanged, onInteraction = null, onDestroyed = null) {
+    constructor(extension, onPositionChanged, onInteraction = null, onDestroyed = null, onAnimationCompleted = null) {
         this._extension = extension;
         this._onPositionChanged = onPositionChanged;
         this._onInteraction = onInteraction;
         this._onDestroyed = onDestroyed;
+        this._onAnimationCompleted = onAnimationCompleted;
         this._destroying = false;
         this._displaySize = BASE_DISPLAY_SIZE;
         this._viewWidth = BASE_DISPLAY_SIZE * 2;
@@ -133,7 +134,7 @@ export class PetView {
             this.actor.add_child(target);
         this._animation = new AnimationController((state, index) => {
             this._showFrame(state, index);
-        });
+        }, ANIMATION_MANIFEST, {onComplete: state => this._onAnimationCompleted?.(state)});
         this._animation.setState('idle');
     }
 
@@ -166,12 +167,18 @@ export class PetView {
         return this._renderState ?? 'idle';
     }
 
-    setState(state, resumeState = 'idle') {
+    setBaseState(state, resumeState = 'idle') {
         if (this._destroying)
             return;
         // Remember the underlying agent state when a transient animation
         // completes. Ending an autonomous action must never replay it.
         this._agentState = state === 'completed' ? resumeState : state;
+    }
+
+    setState(state, resumeState = 'idle') {
+        if (this._destroying)
+            return;
+        this.setBaseState(state, resumeState);
         this._animation.setState(state, resumeState);
     }
 
@@ -383,6 +390,7 @@ export class PetView {
         this._onInteraction = null;
         this._onPositionChanged = null;
         this._onDestroyed = null;
+        this._onAnimationCompleted = null;
         onDestroyed?.();
     }
 
