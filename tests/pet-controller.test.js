@@ -1,6 +1,7 @@
 import {PetController} from '../gnome-extension/lib/pet-controller.js';
 import {BehaviorController} from '../gnome-extension/lib/behavior-controller.js';
 import {FAILED_TASK_TTL_MS, PetStateMachine} from '../gnome-extension/lib/state-machine.js';
+import {formatPanelSnapshot} from '../gnome-extension/lib/pet-panel-formatter.js';
 
 function assert(condition, message) {
     if (!condition)
@@ -35,8 +36,12 @@ assert(controller.getSnapshot().state === 'approval_required', 'approval is visi
 assert(behaviorStates.at(-1) === 'approval_required', 'agent attention is sent to the behavior arbiter immediately');
 assert(calls.some(call => call[0] === 'show' && call[1].includes('Codex CLI')),
     'agent attention identifies the source in the persistent bubble');
-assert(calls.find(call => call[0] === 'show')[5].includes('responda no app original'),
-    'approval attention tells the user to reply in the original app');
+const approval = calls.find(call => call[0] === 'show');
+assert(approval[2].includes('interface original') && approval[4][0].label === 'Ver onde responder' &&
+    approval[5].startsWith('Sessão local '), 'approval identifies the session and offers guidance');
+approval[4][0].onClick();
+assert(calls.at(-1)[2].includes('terminal do Codex CLI'),
+    'the guidance points to the original terminal without approving anything');
 const snapshot = controller.reconcileSources(['claude_code']);
 assert(snapshot.state === 'idle' && controller.getSnapshot().state === 'idle',
     'reconciling away from Codex clears its retained task state');
@@ -47,8 +52,8 @@ assert(behaviorStates.at(-1) === 'idle', 'autonomy can resume after a source is 
 controller.handleEvent({...event, source: 'claude_code', session_id: 'claude-session', task_id: 'work',
     kind: 'working', timestamp: '2026-10-24T12:00:01Z', message: 'Executando tarefa'});
 const panelUpdate = calls.filter(call => call[0] === 'panel').at(-1);
-assert(panelUpdate[3].length === 1 && panelUpdate[3][0].session_id === 'claude-session',
-    'controller sends per-session task details to the panel');
+assert(panelUpdate[3].length === 1 && panelUpdate[3][0].session_label.startsWith('Sessão local ') &&
+    !('session_id' in panelUpdate[3][0]), 'controller sends an opaque session label to the panel');
 
 const longSessionId = 'S'.repeat(128);
 const completionText = 'Q'.repeat(200);

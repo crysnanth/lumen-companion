@@ -1,3 +1,5 @@
+import {getAgentName, getAttentionPresentation} from './agent-attention.js';
+
 const STATE_LABELS = {
     idle: 'Ocioso',
     working: 'Trabalhando',
@@ -21,17 +23,7 @@ const PANEL_STATE_LABELS = {
 };
 
 const MAX_TASK_TEXT_LENGTH = 30;
-const MAX_SESSION_TEXT_LENGTH = 16;
 const MAX_VISIBLE_TASKS = 4;
-
-function agentName(source) {
-    return ({
-        codex: 'Codex CLI',
-        codex_cli: 'Codex CLI',
-        claude_code: 'Claude Code',
-        simulator: 'Simulador',
-    })[source] ?? source ?? '—';
-}
 
 function shorten(value, limit) {
     const characters = Array.from(value ?? '');
@@ -59,8 +51,9 @@ export function formatPanelSnapshot(snapshot, width) {
         const heading = `${tasks.length} tarefa(s) · destaque: ${highlightedState}`;
         lines.push(shorten(heading, maxLineCharacters));
         for (const task of tasks.slice(0, MAX_VISIBLE_TASKS)) {
-            const description = task.message || task.title || 'Atividade em andamento';
-            const agentSession = `${agentName(task.source)} · ${shorten(task.session_id, MAX_SESSION_TEXT_LENGTH)}`;
+            const attention = getAttentionPresentation(task.source, task.state);
+            const description = attention?.message || task.message || task.title || 'Atividade em andamento';
+            const agentSession = `${getAgentName(task.source)} · ${task.session_label || 'Sessão local'}`;
             lines.push(shorten(agentSession, maxLineCharacters));
             const taskState = PANEL_STATE_LABELS[task.state] ?? 'Desconhecido';
             const descriptionLimit = Math.max(0, maxLineCharacters - taskState.length - 2);

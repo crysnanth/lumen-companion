@@ -1,6 +1,7 @@
 import GLib from 'gi://GLib';
 
 import {PetStateMachine} from './state-machine.js';
+import {AgentSessionLabels, getAttentionPresentation, isAttentionState} from './agent-attention.js';
 
 const NOTIFICATION_STATES = new Set([
     'approval_required',
@@ -24,6 +25,8 @@ export class PetController {
         this._started = false;
         this._destroyed = false;
         this._completionResumeState = null;
+        this._sessionLabels = new AgentSessionLabels();
+        this._attention = null;
     }
 
     start() {
@@ -55,6 +58,8 @@ export class PetController {
         this._expiryDeadline = null;
         this._started = false;
         this._completionResumeState = null;
+        this._attention = null;
+        this._sessionLabels.clear();
         this._view = null;
         this._behavior = null;
     }
@@ -128,7 +133,18 @@ export class PetController {
             return;
         const view = this._view;
         const snapshot = this._stateMachine.getSnapshot();
-        view.updatePanel(snapshot);
+        this._sessionLabels.retain(snapshot.tasks);
+        const panelTasks = snapshot.tasks.map(task => {
+            const attention = getAttentionPresentation(task.source, task.state);
+            return {
+                source: task.source,
+                state: task.state,
+                session_label: this._sessionLabels.label(task.source, task.session_id),
+                title: attention?.title ?? task.title,
+                message: attention?.message ?? task.message,
+            };
+        });
+        view.updatePanel({state: snapshot.state, tasks: panelTasks});
         // A terminal event for an unrelated task can leave the agent idle.
         // Preserve the current autonomous presentation in that case. The
         // arbiter has already canceled it for every non-idle agent state.
@@ -136,6 +152,11 @@ export class PetController {
             view.setBaseState?.(result.state, result.resumeState);
         else
             view.setState(result.state, result.resumeState);
+        if (isAttentionState(result.state)) {
+            this._showAttention(result);
+            return;
+        }
+        this._attention = null;
         if (NOTIFICATION_STATES.has(result.state)) {
             const source = result.source ?? snapshot.source;
             const sourceName = source === 'codex_cli' ? 'Codex CLI' :
@@ -144,15 +165,36 @@ export class PetController {
                 item.task_id === result.task_id && item.session_id === result.session_id);
             const sessionId = result.session_id ?? task?.session_id;
             const title = source ? `${sourceName} — ${result.title}` : result.title;
-            const attentionNeeded = result.state === 'approval_required' || result.state === 'input_required';
             let metadata = '';
             if (sessionId)
-                metadata = attentionNeeded ? `Sessão ${sessionId} · responda no app original.` : `Sessão ${sessionId}`;
-            const kind = result.state === 'approval_required' ? 'alert' :
-                result.state === 'input_required' ? 'question' : result.state === 'failed' ? 'error' : 'casual';
+                metadata = `Sessão ${sessionId}`;
+            const kind = result.state === 'failed' ? 'error' : 'casual';
             view.showMessage(title, result.message, result.persistent, [], metadata, {kind, owner: 'agent'});
         } else {
             view.hideMessage('agent');
         }
+    }
+
+    _showAttention(result) {
+        const key = JSON.stringify([result.source, result.session_id, result.task_id, result.state]);
+        if (this._attention?.key !== key) {
+            const attention = {key, expanded: false};
+            attention.action = {label: 'Ver onde responder', onClick: () => {
+                if (this._destroyed || this._attention !== attention)
+                    return;
+                const selected = this._stateMachine.getSnapshot();
+                if (JSON.stringify([selected.source, selected.session_id, selected.task_id, selected.state]) !== key)
+                    return;
+                attention.expanded = !attention.expanded;
+                this._showAttention(selected);
+            }};
+            this._attention = attention;
+        }
+        const attention = this._attention;
+        const text = getAttentionPresentation(result.source, result.state);
+        const message = attention.expanded ? `${text.message}\n${text.guidance}` : text.message;
+        const metadata = this._sessionLabels.label(result.source, result.session_id);
+        const kind = result.state === 'approval_required' ? 'alert' : 'question';
+        this._view.showMessage(text.title, message, true, [attention.action], metadata, {kind, owner: 'agent'});
     }
 }
