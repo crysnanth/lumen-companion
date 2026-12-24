@@ -9,7 +9,8 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {AnimationController} from './animation-controller.js';
 import {ANIMATION_MANIFEST, SpriteFrameCache, SPRITE_FORMAT} from './animation-manifest.js';
-import {getBubblePlacement} from './bubble-position.js';
+import {getBubbleBounds, getBubblePlacement} from './bubble-position.js';
+import {canReplaceBubble, normalizeBubbleMessage, sameBubbleMessage} from './bubble-message.js';
 import {getGazeDirection, InteractionPolicy} from './interaction-policy.js';
 import {PetPanel} from './pet-panel.js';
 import {PresentationState} from './presentation-state.js';
@@ -78,14 +79,14 @@ export class PetView {
         this._visibleFrameMirrorX = false;
         this._messageTimeoutId = 0;
         this._message = null;
+        this._messageOwner = null;
         this._bubbleChromeAdded = false;
-        this._bubbleControlsChromeAdded = false;
-        this._bubbleTrackFullscreen = false;
-        this._bubbleMonitor = null;
+        this._bubbleFocusGroupAdded = false;
+        this._bubbleLayoutKey = null;
+        this._bubbleSize = null;
         this._autonomousAction = null;
         this._panel = new PetPanel(this._viewWidth);
-        this._bubble = new SpeechBubble();
-        this._bubble.setWidth(this._viewWidth);
+        this._bubble = new SpeechBubble(() => this._dismissMessage());
         this.actor.add_child(this._panel.actor);
 
         this._sleepGlyph = new St.Label({
@@ -176,7 +177,6 @@ export class PetView {
         this._viewHeight = displaySize + 80;
         this._spriteX = (this._viewWidth - displaySize) / 2;
         this.actor.set_size(this._viewWidth, this._viewHeight);
-        this._bubble.setWidth(this._viewWidth);
         this._panel.setWidth(this._viewWidth);
 
         this._spriteActor.set_size(displaySize, displaySize);
@@ -360,14 +360,21 @@ export class PetView {
         this._renderMessage();
     }
 
-    showMessage(title, message, persistent = false, actions = [], metadata = '') {
+    showMessage(title, message, persistent = false, actions = [], metadata = '', options = {}) {
         if (this._destroying)
             return;
+        const owner = options.owner ?? 'local';
+        if (!canReplaceBubble(this._message, this._messageOwner, owner))
+            return;
         this._removeMessageTimeout();
-        this._message = {title, message, persistent, actions, metadata};
+        const next = normalizeBubbleMessage({title, message, persistent, actions, metadata, ...options});
+        if (next.persistent && this._messageOwner === owner && sameBubbleMessage(this._message, next))
+            return;
+        this._message = next;
+        this._messageOwner = owner;
         this._renderMessage();
 
-        if (!persistent && this._message) {
+        if (!this._message.persistent) {
             this._messageTimeoutId = GLib.timeout_add(
                 GLib.PRIORITY_DEFAULT,
                 MESSAGE_TIMEOUT_MS,
@@ -376,17 +383,27 @@ export class PetView {
                     if (this._destroying)
                         return GLib.SOURCE_REMOVE;
                     this._message = null;
+                    this._messageOwner = null;
                     this._hideBubble();
                     return GLib.SOURCE_REMOVE;
                 });
         }
     }
 
-    hideMessage() {
-        if (this._destroying)
+    _dismissMessage() {
+        const message = this._message;
+        if (!message?.dismissible)
+            return;
+        this.hideMessage();
+        message.onDismiss?.();
+    }
+
+    hideMessage(owner = null) {
+        if (this._destroying || (owner && this._messageOwner !== owner))
             return;
         this._removeMessageTimeout();
         this._message = null;
+        this._messageOwner = null;
         this._hideBubble();
     }
 
@@ -816,122 +833,107 @@ export class PetView {
     _renderMessage() {
         if (this._destroying)
             return;
-        if (!this._presentationVisible || this._panel.actor.visible || !this._message ||
-            !this._bubble.actor || !this._bubble.controls) {
+        if (!this._presentationVisible || !this._message ||
+            (this._panel.actor.visible && !this._message.persistent) || !this._bubble.actor) {
             this._hideBubble();
             return;
         }
+        this._syncBubbleChrome();
         this._bubble.show(this._message);
         this._layoutBubble();
     }
 
-    _layoutBubble() {
-        if (this._destroying || !this._bubble.actor || !this._bubble.controls ||
-            this._panel.actor.visible || !this._message)
-            return;
-
-        const hasActions = this._bubble.controls.visible;
-        const [petX, petY] = this.actor.get_position();
-        const monitors = Main.layoutManager.monitors;
-        const placement = getBubblePlacement({
-            petPosition: {x: petX, y: petY},
-            petSize: {width: this._viewWidth, height: this._viewHeight},
-            bubbleSize: {width: 280, height: 72},
-            monitors,
+    _bubbleContext() {
+        const [x, y] = this.actor.get_position();
+        const panel = this._panel.actor.visible;
+        return {
+            petPosition: panel ? {x, y} : {x: x + this._spriteX, y: y + SPRITE_Y},
+            petSize: panel ? {width: this._viewWidth, height: this._viewHeight}
+                : {width: this._displaySize, height: this._displaySize},
+            monitors: Main.layoutManager.monitors,
             primaryMonitor: Main.layoutManager.primaryMonitor,
-            hasActions,
-        });
-        if (!placement)
-            return;
-
-        this._bubble.setWidth(placement.width);
-        const [, contentHeight] = this._bubble.actor.get_preferred_height(placement.width);
-        const [, controlsHeight] = this._bubble.controls.get_preferred_height(placement.width - 16);
-        const bubbleHeight = Math.max(72,
-            contentHeight + (hasActions ? Math.max(38, controlsHeight + 8) : 0));
-        this._bubble.actor.set_height(bubbleHeight);
-        this._bubbleMonitor = placement.monitor;
-        this._positionBubble(controlsHeight, placement.monitor);
-        this._syncBubbleChrome(hasActions);
+            getWorkArea: monitor => Main.layoutManager.getWorkAreaForMonitor(monitor.index),
+        };
     }
 
-    _positionBubble(knownControlsHeight = null, knownMonitor = null) {
-        if (this._destroying || !this.actor || !this._bubble.actor || !this._bubble.controls ||
-            !this._message || this._panel.actor.visible)
-            return;
+    _getBubbleLayoutKey(bounds) {
+        if (!bounds)
+            return null;
+        const {monitor, area} = bounds;
+        return [monitor.index, area.x, area.y, area.width, area.height].join(':');
+    }
 
-        const [actorX, actorY] = this.actor.get_position();
-        const monitors = Main.layoutManager.monitors;
-        const placement = getBubblePlacement({
-            petPosition: {x: actorX, y: actorY},
-            petSize: {width: this._viewWidth, height: this._viewHeight},
-            bubbleSize: {width: this._bubble.actor.get_width(), height: this._bubble.actor.get_height()},
-            monitors,
-            primaryMonitor: knownMonitor ?? Main.layoutManager.primaryMonitor,
-            controlsHeight: knownControlsHeight ?? this._bubble.controls.get_height(),
-            hasActions: this._bubble.controls.visible,
-        });
-        if (!placement)
+    _layoutBubble() {
+        if (this._destroying || !this.actor || !this._bubble.actor || !this._message)
             return;
-        if (placement.monitor !== this._bubbleMonitor) {
+        const context = this._bubbleContext();
+        const bounds = getBubbleBounds(context);
+        if (!bounds)
+            return;
+        const width = Math.min(340, bounds.area.width);
+        const height = this._bubble.layout(width, bounds.area.height);
+        this._bubbleSize = {width, height};
+        this._bubbleLayoutKey = this._getBubbleLayoutKey(bounds);
+        this._placeBubble(context);
+    }
+
+    _placeBubble(context) {
+        const placement = getBubblePlacement({...context, bubbleSize: this._bubbleSize});
+        if (placement)
+            this._bubble.setPosition(placement.x, placement.y);
+    }
+
+    _positionBubble() {
+        if (this._destroying || !this.actor || !this._bubble.actor || !this._message ||
+            !this._bubbleChromeAdded || !this._bubbleSize)
+            return;
+        const context = this._bubbleContext();
+        if (this._getBubbleLayoutKey(getBubbleBounds(context)) !== this._bubbleLayoutKey) {
             this._layoutBubble();
             return;
         }
-        this._bubble.setPosition(placement.x, placement.y, placement.controlsY);
+        this._placeBubble(context);
     }
 
-    refreshBubbleFullscreenTracking() {
+    refreshBubbleLayout() {
         if (this._message && this._bubbleChromeAdded)
-            this._syncBubbleChrome(this._bubble.controls.visible);
+            this._layoutBubble();
     }
 
-    _syncBubbleChrome(hasActions) {
-        if (this._destroying || !this._bubble.actor || !this._bubble.controls)
+    _syncBubbleChrome() {
+        if (this._destroying || !this._bubble.actor || this._bubbleChromeAdded)
             return;
-        // Visibility follows the pet's monitor policy, including when a
-        // bubble is placed on a neighboring monitor.
-        const trackFullscreen = false;
-        const trackChanged = this._bubbleChromeAdded && trackFullscreen !== this._bubbleTrackFullscreen;
-        if (trackChanged)
-            this._removeBubbleChrome();
-        if (!this._bubbleChromeAdded) {
-            Main.layoutManager.addTopChrome(this._bubble.actor, {
-                affectsStruts: false,
-                affectsInputRegion: false,
-                trackFullscreen,
+        Main.layoutManager.addTopChrome(this._bubble.actor, {
+            affectsStruts: false,
+            affectsInputRegion: true,
+            trackFullscreen: false,
+        });
+        this._bubbleChromeAdded = true;
+        if (!this._bubbleFocusGroupAdded) {
+            Main.ctrlAltTabManager.addGroup(this._bubble.actor, 'Balão do Lúmen', 'dialog-information-symbolic', {
+                proxy: this._bubble.actor,
+                focusCallback: () => this._bubble.focusFirst(),
             });
-            this._bubbleChromeAdded = true;
-            this._bubbleTrackFullscreen = trackFullscreen;
-        }
-        if (hasActions && !this._bubbleControlsChromeAdded) {
-            Main.layoutManager.addTopChrome(this._bubble.controls, {
-                affectsStruts: false,
-                affectsInputRegion: true,
-                trackFullscreen,
-            });
-            this._bubbleControlsChromeAdded = true;
-        } else if (!hasActions && this._bubbleControlsChromeAdded) {
-            Main.layoutManager.removeChrome(this._bubble.controls);
-            this._bubbleControlsChromeAdded = false;
+            this._bubbleFocusGroupAdded = true;
         }
     }
 
     _hideBubble() {
+        const focus = global.stage.get_key_focus();
+        if (this._bubble.actor && focus && this._bubble.actor.contains(focus))
+            global.display.focus_default_window(global.get_current_time());
         this._bubble.hide();
         this._removeBubbleChrome();
     }
 
     _removeBubbleChrome() {
-        if (this._bubbleControlsChromeAdded) {
-            if (this._bubble.controls)
-                Main.layoutManager.removeChrome(this._bubble.controls);
-            this._bubbleControlsChromeAdded = false;
-        }
         if (this._bubbleChromeAdded) {
             if (this._bubble.actor)
                 Main.layoutManager.removeChrome(this._bubble.actor);
             this._bubbleChromeAdded = false;
         }
+        this._bubbleLayoutKey = null;
+        this._bubbleSize = null;
     }
 
     _showFrame(state, index) {

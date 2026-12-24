@@ -3,7 +3,6 @@ const DIALOGUES = new Map([['pause', Object.freeze({
     title: 'Oi! Quer fazer uma pausa?',
     message: 'Escolha uma reação local. Nenhuma resposta é enviada a agentes.',
     cooldownMs: 45000,
-    timeoutMs: 20000,
     choices: Object.freeze([
         Object.freeze({id: 'walk', label: 'Dar uma volta', behavior: 'walk', reply: 'Vamos explorar um pouco.'}),
         Object.freeze({id: 'pet', label: 'Fazer carinho', behavior: 'pet', reply: 'Isso foi bom!'}),
@@ -23,20 +22,37 @@ export class DialogueController {
         this._activeDialogue = null;
     }
 
+    get hasActiveDialogue() {
+        if (this._activeDialogue && this._now() >= this._activeDialogue.expiresAt)
+            this._activeDialogue = null;
+        return Boolean(this._activeDialogue);
+    }
+
+    // A repeated click keeps an unanswered question open. Panel fallback is
+    // reserved for disabled dialogue, active agents or a new start on cooldown.
+    handlePetClick({hasAgentTasks = false, enabled = false, walkingAllowed = false} = {}) {
+        if (hasAgentTasks || !enabled)
+            return {kind: 'panel'};
+        if (this.hasActiveDialogue)
+            return {kind: 'keep-dialogue'};
+        const dialogue = this.start({walkingAllowed});
+        return dialogue ? {kind: 'dialogue', dialogue} : {kind: 'panel'};
+    }
+
     start({walkingAllowed = false, dialogueId = 'pause'} = {}) {
         const now = this._now();
-        if (this._activeDialogue && now >= this._activeDialogue.expiresAt)
-            this._activeDialogue = null;
         const dialogue = DIALOGUES.get(dialogueId);
-        if (!dialogue || this._activeDialogue || now - this._lastStarted < this._cooldownMs)
+        if (!dialogue || this.hasActiveDialogue || now - this._lastStarted < this._cooldownMs)
             return null;
         const dialogueCooldown = this._dialogueCooldownMs[dialogueId] ?? dialogue.cooldownMs;
         if (now - (this._lastStartedById.get(dialogueId) ?? -Infinity) < dialogueCooldown)
             return null;
-        const timeoutMs = this._timeoutMs ?? dialogue.timeoutMs;
+        // A local question stays open until a choice or an explicit dismissal.
+        // Tests and callers may still request a bounded dialogue explicitly.
+        const timeoutMs = this._timeoutMs ?? dialogue.timeoutMs ?? null;
         this._lastStarted = now;
         this._lastStartedById.set(dialogueId, now);
-        this._activeDialogue = {dialogue, expiresAt: now + timeoutMs};
+        this._activeDialogue = {dialogue, expiresAt: timeoutMs === null ? Infinity : now + timeoutMs};
         return {
             id: dialogue.id,
             title: dialogue.title,
