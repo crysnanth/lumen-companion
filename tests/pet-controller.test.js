@@ -1,4 +1,5 @@
 import {PetController} from '../gnome-extension/lib/pet-controller.js';
+import {BehaviorController} from '../gnome-extension/lib/behavior-controller.js';
 import {FAILED_TASK_TTL_MS, PetStateMachine} from '../gnome-extension/lib/state-machine.js';
 
 function assert(condition, message) {
@@ -98,5 +99,152 @@ controller.start();
 controller.handleEvent({...event, task_id: 'late', timestamp: '2026-10-24T12:00:05Z'});
 assert(controller.refreshStaleTasks() === null && calls.length === callsAfterDestroy &&
     controller._staleCheckId === 0, 'destroyed controllers cannot update a disposed view or restart timers');
+
+// Exercise the actual state machine and behavior arbiter together. A completion
+// from another session cannot hide an alert or restart autonomy.
+let now = 0;
+let nextId = 1;
+const timers = new Map();
+const trace = [];
+const behavior = new BehaviorController(action => trace.push(['action', action?.id ?? null, action?.durationMs]), {
+    schedule: (callback, delay) => {
+        const id = nextId++;
+        timers.set(id, {callback, delay});
+        return id;
+    },
+    cancel: id => timers.delete(id),
+    now: () => now,
+    random: () => 0,
+    minIdleMs: 100,
+    maxIdleMs: 100,
+    actions: [{id: 'sleep', animation: 'sleeping-cozy', durationMs: 1000, weight: 1,
+        cooldownMs: 5000, resumeAfterAgent: true}],
+});
+const orchestrated = new PetController({
+    updatePanel: () => {},
+    setState: state => trace.push(['state', state]),
+    showMessage: () => {},
+    hideMessage: () => {},
+}, new PetStateMachine(() => now), behavior);
+behavior.requestAction('sleep');
+now = 250;
+orchestrated.handleEvent(event);
+assert(trace.findIndex(entry => entry[0] === 'action' && entry[1] === null) <
+    trace.findIndex(entry => entry[0] === 'state' && entry[1] === 'approval_required'),
+'autonomy is canceled before urgent agent presentation');
+orchestrated.handleEvent({...event, source: 'claude_code', session_id: 'other', task_id: 'done',
+    kind: 'task_completed', timestamp: '2026-10-24T12:00:01Z'});
+assert(trace.at(-1)[1] === 'approval_required' && timers.size === 0,
+    'another session completing does not resume autonomy over a pending alert');
+orchestrated.handleEvent({...event, kind: 'task_interrupted', timestamp: '2026-10-24T12:00:02Z'});
+const [{callback: resume, delay}] = timers.values();
+timers.clear();
+now += delay;
+resume();
+assert(trace.at(-1)[1] === 'sleep' && trace.at(-1)[2] === 750,
+    'safe recovery begins only after the last urgent task is resolved');
+orchestrated.handleEvent({...event, task_id: 'complete', kind: 'task_completed',
+    timestamp: '2026-10-24T12:00:03Z'});
+const lastAction = trace.findLastIndex(entry => entry[0] === 'action' && entry[1] === null);
+const completion = trace.findLastIndex(entry => entry[0] === 'state' && entry[1] === 'completed');
+assert(lastAction >= 0 && completion > lastAction,
+    'a completion cancels the current autonomous presentation before its transient animation');
+orchestrated.destroy();
+behavior.destroy();
+assert(timers.size === 0, 'integrated cleanup cancels the remaining behavior timer');
+
+// Unrelated terminal events leave the effective agent state idle. Preserve
+// the animation, movement and sleep indicator owned by the active behavior.
+for (const [actionId, expectedFrame] of [
+    ['sleep', 'sleeping-cozy'], ['walk', 'walk-right'], ['hover', 'looking'],
+]) {
+    for (const kind of ['idle', 'task_interrupted']) {
+        let frame = 'idle';
+        let base = 'idle';
+        let glyph = false;
+        let walking = false;
+        let message = null;
+        let id = 0;
+        const sources = new Map();
+        const arbiter = new BehaviorController(action => {
+            frame = action?.animation ?? base;
+            glyph = action?.id === 'sleep';
+            walking = action?.id === 'walk';
+        }, {
+            schedule: callback => {
+                sources.set(++id, callback);
+                return id;
+            },
+            cancel: source => sources.delete(source),
+        });
+        const presentation = new PetController({
+            updatePanel: () => {},
+            setState: state => {
+                base = state;
+                frame = state;
+            },
+            showMessage: title => { message = title; },
+            hideMessage: () => { message = null; },
+        }, new PetStateMachine(), arbiter);
+        if (actionId === 'hover')
+            arbiter.setHovered(true);
+        else
+            assert(arbiter.requestAction(actionId), `start ${actionId}`);
+        presentation.handleEvent({...event, kind, task_id: 'unrelated'});
+        assert(frame === expectedFrame && arbiter.hasActiveAction &&
+            glyph === (actionId === 'sleep') && walking === (actionId === 'walk'),
+        `${kind} preserves the active ${actionId} presentation`);
+        presentation.handleEvent({...event, task_id: 'urgent', kind: 'approval_required'});
+        assert(frame === 'approval_required' && !arbiter.hasActiveAction && !glyph && !walking && message,
+            'a real alert cancels the behavior and takes over presentation');
+        presentation.handleEvent({...event, kind, task_id: 'another-unrelated'});
+        assert(frame === 'approval_required' && message,
+            'an unrelated terminal event cannot hide the pending alert');
+        presentation.destroy();
+        arbiter.destroy();
+        assert(sources.size === 0, 'all presentation sources are canceled');
+    }
+}
+
+// Failure expiration is scheduled only while a failure exists. Removing the
+// earliest one reschedules once and a stale callback cannot remove a new timer.
+{
+    let time = 0;
+    let sourceId = 0;
+    const scheduled = new Map();
+    const expiry = new PetController(view, new PetStateMachine(() => time), null, {
+        schedule: (delayMs, callback) => {
+            const id = ++sourceId;
+            scheduled.set(id, {delayMs, callback});
+            return id;
+        },
+        cancel: id => scheduled.delete(id),
+    });
+    expiry.start();
+    assert(scheduled.size === 0, 'an idle controller has no polling source');
+    expiry.handleEvent({...event, kind: 'task_failed', task_id: 'first'});
+    const first = [...scheduled.values()][0];
+    assert(first.delayMs === FAILED_TASK_TTL_MS, 'a failure schedules one expiration deadline');
+    time = 1000;
+    expiry.handleEvent({...event, kind: 'task_failed', task_id: 'second'});
+    assert(scheduled.size === 1 && [...scheduled.values()][0] === first,
+        'a later failure does not replace the earliest deadline');
+    expiry.handleEvent({...event, kind: 'task_interrupted', task_id: 'first',
+        timestamp: '2026-10-24T12:00:01Z'});
+    assert(scheduled.size === 1 && [...scheduled.values()][0].delayMs === FAILED_TASK_TTL_MS,
+        'resolving the earliest failure schedules the next deadline');
+    first.callback();
+    assert(scheduled.size === 1 && expiry.getSnapshot().state === 'failed',
+        'an already dispatched old deadline cannot disturb the current one');
+    time = FAILED_TASK_TTL_MS + 1000;
+    const last = [...scheduled.values()][0].callback;
+    scheduled.clear();
+    last();
+    assert(expiry.getSnapshot().state === 'idle' && scheduled.size === 0,
+        'expiration clears the failure without a repeating source');
+    expiry.destroy();
+    last();
+    assert(scheduled.size === 0, 'a dispatched deadline cannot restart after destruction');
+}
 
 print('PASS: controller reconciles removed sources and clears stale alerts from the view');

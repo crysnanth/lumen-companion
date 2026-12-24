@@ -189,7 +189,9 @@ export class PetView {
     setState(state, resumeState = 'idle') {
         if (this._destroying)
             return;
-        this._agentState = state;
+        // Remember the underlying agent state when a transient animation
+        // completes. Ending an autonomous action must never replay it.
+        this._agentState = state === 'completed' ? resumeState : state;
         this._animation.setState(state, resumeState);
     }
 

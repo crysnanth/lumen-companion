@@ -2,16 +2,15 @@ import GLib from 'gi://GLib';
 
 export const AUTONOMOUS_ACTIONS = Object.freeze([
     {id: 'walk', animation: 'walk-right', durationMs: 7000, weight: 2, cooldownMs: 30000},
-    {id: 'look', animation: 'looking', durationMs: 3200, weight: 3, cooldownMs: 18000},
+    {id: 'look', animation: 'looking', durationMs: 3200, weight: 3, cooldownMs: 18000, resumeAfterAgent: true},
     {id: 'pet', animation: 'patted', durationMs: 1800, weight: 1, cooldownMs: 20000},
-    {id: 'sit', animation: 'sitting', durationMs: 5000, weight: 2, cooldownMs: 24000},
+    {id: 'sit', animation: 'sitting', durationMs: 5000, weight: 2, cooldownMs: 24000, resumeAfterAgent: true},
     {id: 'stretch', animation: 'stretching', durationMs: 2600, weight: 2, cooldownMs: 30000},
     {id: 'wave', animation: 'waving', durationMs: 1800, weight: 1, cooldownMs: 45000},
-    {id: 'sleep', animation: 'sleeping-cozy', durationMs: 18000, weight: 1, cooldownMs: 60000},
+    {id: 'sleep', animation: 'sleeping-cozy', durationMs: 18000, weight: 1, cooldownMs: 60000, resumeAfterAgent: true},
 ]);
 
-const URGENT_STATES = new Set(['approval_required', 'input_required', 'failed']);
-const ACTIVE_STATES = new Set(['working', 'thinking']);
+const RESUME_WINDOW_MS = 60000;
 
 /** Schedules one finite idle behavior at a time; all clocks and randomness are injectable. */
 export class BehaviorController {
@@ -22,7 +21,7 @@ export class BehaviorController {
         }),
         cancel = id => GLib.Source.remove(id),
         random = Math.random,
-        now = () => Date.now(),
+        now = () => GLib.get_monotonic_time() / 1000,
         minIdleMs = 18000,
         maxIdleMs = 45000,
         frequency = 1,
@@ -41,7 +40,10 @@ export class BehaviorController {
         this._cooldowns = new Map();
         this._disabledActions = new Set();
         this._timer = 0;
+        this._timerGeneration = 0;
         this._activeAction = null;
+        this._actionStartedAt = 0;
+        this._suspendedAction = null;
         this._agentState = 'idle';
         this._enabled = true;
         this._pauseReasons = new Set();
@@ -53,9 +55,14 @@ export class BehaviorController {
             this._scheduleNext();
     }
 
+    get hasActiveAction() {
+        return Boolean(this._activeAction);
+    }
+
     setEnabled(enabled) {
         this._enabled = Boolean(enabled);
         if (!this._enabled) {
+            this._suspendedAction = null;
             this._clearTimer();
             this._finishAction();
         } else {
@@ -64,8 +71,13 @@ export class BehaviorController {
     }
 
     setAgentState(state) {
+        if (this._destroyed)
+            return;
+        if (state !== 'idle' && this._agentState === 'idle')
+            this._suspendForAgent();
         this._agentState = state;
-        if (URGENT_STATES.has(state) || ACTIVE_STATES.has(state) || state === 'completed') {
+        // Unknown states also block autonomy. Agent presentation always wins.
+        if (state !== 'idle') {
             this._clearTimer();
             this._finishAction();
             return;
@@ -76,13 +88,18 @@ export class BehaviorController {
     setActionEnabled(id, enabled) {
         if (enabled) {
             this._disabledActions.delete(id);
+            this._scheduleNext();
         } else {
             this._disabledActions.add(id);
+            if (this._suspendedAction?.action.id === id)
+                this._suspendedAction = null;
             if (this._activeAction?.id === id) {
                 this._clearTimer();
                 this._finishAction();
                 this._scheduleNext();
             }
+            if (!this._activeAction && !this._actions.some(action => !this._disabledActions.has(action.id)))
+                this._clearTimer();
         }
     }
 
@@ -111,6 +128,7 @@ export class BehaviorController {
 
     pause(reason = 'manual') {
         this._pauseReasons.add(reason);
+        this._suspendedAction = null;
         this._clearTimer();
         this._finishAction();
     }
@@ -121,6 +139,7 @@ export class BehaviorController {
     }
 
     cancelCurrent() {
+        this._suspendedAction = null;
         this._clearTimer();
         this._finishAction();
         this._scheduleNext();
@@ -132,6 +151,7 @@ export class BehaviorController {
         const action = this._actions.find(candidate => candidate.id === id && !this._disabledActions.has(id));
         if (!action)
             return false;
+        this._suspendedAction = null;
         this._beginAction(action);
         return true;
     }
@@ -150,6 +170,7 @@ export class BehaviorController {
         if (!this._canAct(true) || this._activeAction)
             return;
         this._clearTimer();
+        this._suspendedAction = null;
         this._activeAction = {id: 'hover', animation: 'looking'};
         this._onAction?.(this._activeAction);
     }
@@ -158,6 +179,7 @@ export class BehaviorController {
         if (this._destroyed)
             return;
         this._destroyed = true;
+        this._suspendedAction = null;
         this._clearTimer();
         this._finishAction();
         this._onAction = null;
@@ -169,11 +191,15 @@ export class BehaviorController {
     }
 
     _scheduleNext() {
-        if (!this._canAct() || this._timer)
+        if (!this._canAct() || this._timer ||
+            !this._actions.some(action => !this._disabledActions.has(action.id)))
             return;
         const span = Math.max(0, this._maxIdleMs - this._minIdleMs);
         const delay = this._minIdleMs + Math.floor(this._random() * (span + 1));
+        const generation = this._timerGeneration;
         this._timer = this._schedule(() => {
+            if (this._destroyed || generation !== this._timerGeneration)
+                return;
             this._timer = 0;
             this._chooseAction();
         }, delay);
@@ -183,6 +209,12 @@ export class BehaviorController {
         if (!this._canAct())
             return;
         const now = this._now();
+        const suspended = this._suspendedAction;
+        this._suspendedAction = null;
+        if (suspended && now <= suspended.expiresAt && !this._disabledActions.has(suspended.action.id)) {
+            this._beginAction({...suspended.action, durationMs: suspended.remainingMs});
+            return;
+        }
         const available = this._actions.filter(action => !this._disabledActions.has(action.id) &&
             (this._cooldowns.get(action.id) ?? 0) <= now);
         if (available.length === 0) {
@@ -200,11 +232,15 @@ export class BehaviorController {
         // Keep the completed action as the only owner of a pending timer.
         this._clearTimer();
         this._activeAction = action;
-        this._cooldowns.set(action.id, this._now() + action.cooldownMs);
+        this._actionStartedAt = this._now();
+        this._cooldowns.set(action.id, this._actionStartedAt + action.cooldownMs);
         this._onAction?.(action);
         if (this._destroyed || this._activeAction !== action)
             return;
+        const generation = this._timerGeneration;
         this._timer = this._schedule(() => {
+            if (this._destroyed || generation !== this._timerGeneration)
+                return;
             this._timer = 0;
             this._finishAction();
             this._scheduleNext();
@@ -215,13 +251,29 @@ export class BehaviorController {
         if (!this._activeAction)
             return;
         this._activeAction = null;
+        this._actionStartedAt = 0;
         this._onAction?.(null);
     }
 
     _clearTimer() {
+        this._timerGeneration++;
         if (!this._timer)
             return;
         this._cancel(this._timer);
         this._timer = 0;
+    }
+
+    _suspendForAgent() {
+        const action = this._activeAction;
+        if (!this._enabled || !action?.resumeAfterAgent) {
+            if (action)
+                this._suspendedAction = null;
+            return;
+        }
+        const now = this._now();
+        const remainingMs = Math.ceil(Math.max(0, action.durationMs - Math.max(0, now - this._actionStartedAt)));
+        this._suspendedAction = remainingMs > 0
+            ? {action, remainingMs, expiresAt: now + RESUME_WINDOW_MS}
+            : null;
     }
 }

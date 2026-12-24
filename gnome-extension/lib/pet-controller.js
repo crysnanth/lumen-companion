@@ -8,30 +8,28 @@ const NOTIFICATION_STATES = new Set([
     'failed',
     'completed',
 ]);
-const STALE_CHECK_INTERVAL_SECONDS = 30;
-
 export class PetController {
-    constructor(view, stateMachine = new PetStateMachine(), behaviorController = null) {
+    constructor(view, stateMachine = new PetStateMachine(), behaviorController = null, {
+        schedule = (delay, callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, callback),
+        cancel = id => GLib.Source.remove(id),
+    } = {}) {
         this._view = view;
         this._stateMachine = stateMachine;
         this._behavior = behaviorController;
         this._staleCheckId = 0;
+        this._expiryDeadline = null;
+        this._expiryGeneration = 0;
+        this._schedule = schedule;
+        this._cancel = cancel;
+        this._started = false;
         this._destroyed = false;
     }
 
     start() {
-        if (this._destroyed || this._staleCheckId)
+        if (this._destroyed || this._started)
             return;
-
-        this._staleCheckId = GLib.timeout_add_seconds(
-            GLib.PRIORITY_DEFAULT,
-            STALE_CHECK_INTERVAL_SECONDS,
-            () => {
-                if (this._destroyed)
-                    return GLib.SOURCE_REMOVE;
-                this.refreshStaleTasks();
-                return this._destroyed ? GLib.SOURCE_REMOVE : GLib.SOURCE_CONTINUE;
-            });
+        this._started = true;
+        this._scheduleExpiryCheck();
     }
 
     refreshStaleTasks(now) {
@@ -39,9 +37,8 @@ export class PetController {
             return null;
         const result = this._stateMachine.expireStale(now);
         if (result.changed)
-            this._render(result);
-        if (result.changed)
-            this._behavior?.setAgentState(result.state);
+            this._applyResult(result);
+        this._scheduleExpiryCheck();
         return result;
     }
 
@@ -49,10 +46,13 @@ export class PetController {
         if (this._destroyed)
             return;
         this._destroyed = true;
+        this._expiryGeneration++;
         if (this._staleCheckId) {
-            GLib.Source.remove(this._staleCheckId);
+            this._cancel(this._staleCheckId);
             this._staleCheckId = 0;
         }
+        this._expiryDeadline = null;
+        this._started = false;
         this._view = null;
         this._behavior = null;
     }
@@ -62,21 +62,56 @@ export class PetController {
         if (!result.accepted)
             return result;
 
-        this._render(result);
-        this._behavior?.setAgentState(result.state === 'completed' ? result.resumeState : result.state);
+        this._applyResult(result);
+        this._scheduleExpiryCheck();
 
         return result;
     }
 
     reconcileSources(sourceIds) {
         const snapshot = this._stateMachine.retainSources(sourceIds);
-        this._render(snapshot);
-        this._behavior?.setAgentState(snapshot.state);
+        this._applyResult(snapshot);
+        this._scheduleExpiryCheck();
         return snapshot;
     }
 
     getSnapshot() {
         return this._stateMachine.getSnapshot();
+    }
+
+    _scheduleExpiryCheck() {
+        if (this._destroyed || !this._started)
+            return;
+        const expiry = this._stateMachine.getNextExpiry();
+        if (this._staleCheckId && expiry?.deadline === this._expiryDeadline)
+            return;
+        if (this._staleCheckId)
+            this._cancel(this._staleCheckId);
+        const generation = ++this._expiryGeneration;
+        this._staleCheckId = 0;
+        this._expiryDeadline = expiry?.deadline ?? null;
+        if (!expiry)
+            return;
+
+        this._staleCheckId = this._schedule(Math.max(1, expiry.delayMs), () => {
+            if (this._destroyed || generation !== this._expiryGeneration)
+                return GLib.SOURCE_REMOVE;
+            this._staleCheckId = 0;
+            this._expiryDeadline = null;
+            this.refreshStaleTasks();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _applyResult(result) {
+        if (this._destroyed)
+            return;
+        // Cancel autonomy before rendering a new agent state. A completion
+        // animation is transient, so arbitration then follows its resume state.
+        this._behavior?.setAgentState(result.state);
+        this._render(result);
+        if (result.state === 'completed')
+            this._behavior?.setAgentState(result.resumeState);
     }
 
     _render(result) {
@@ -85,7 +120,11 @@ export class PetController {
         const view = this._view;
         const snapshot = this._stateMachine.getSnapshot();
         view.updatePanel(snapshot);
-        view.setState(result.state, result.resumeState);
+        // A terminal event for an unrelated task can leave the agent idle.
+        // Preserve the current autonomous presentation in that case. The
+        // arbiter has already canceled it for every non-idle agent state.
+        if (result.state !== 'idle' || !this._behavior?.hasActiveAction)
+            view.setState(result.state, result.resumeState);
         if (NOTIFICATION_STATES.has(result.state)) {
             const source = result.source ?? snapshot.source;
             const sourceName = source === 'codex_cli' ? 'Codex CLI' :

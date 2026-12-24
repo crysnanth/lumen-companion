@@ -97,6 +97,8 @@ Para instalar e ativar a cópia local, consulte [README.md](../README.md). Em Wa
 
 ## Smoke test do companion autônomo
 
+O [relatório da issue #15](reports/2026-12-24-issue-15-behavior.md) descreve a arbitragem, a retomada segura de ações e a expiração de falhas sem polling.
+
 1. Em **Comportamento**, confirme ações espontâneas ligadas, caminhada desligada e conversas espontâneas desligadas no padrão. Habilite caminhada e teste velocidades lenta/normal/rápida; o mascote deve permanecer na área útil e salvar a posição ao parar.
 2. Com dois monitores adjacentes em cada disposição disponível, habilite **Explorar todos os monitores** e observe a travessia lateral/vertical. Remova ou rearranje um monitor durante a caminhada e confirme que o personagem reaparece numa posição válida.
 3. Arraste o personagem durante o movimento; confirme que o clone continua arrastável, o movimento para sem salto e a posição final persiste. Abrir o painel também pausa a caminhada.
