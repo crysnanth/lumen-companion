@@ -26,6 +26,7 @@ test_files=(
     tests/bubble-message.test.js
     tests/bubble-position.test.js
     tests/claude-hook-mapper.test.js
+    tests/companion-quality.test.js
     tests/codex-hook-mapper.test.js
     tests/config-store.test.js
     tests/dialogue-controller.test.js
@@ -57,4 +58,6 @@ done
 
 printf '==> glib-compile-schemas --strict --dry-run gnome-extension/schemas\n'
 glib-compile-schemas --strict --dry-run gnome-extension/schemas
+printf '==> Python quality tests\n'
+python3 -B -m unittest discover -s tests -p 'test_*.py'
 printf 'PASS: %d GJS test files and schema validation\n' "${#test_files[@]}"
